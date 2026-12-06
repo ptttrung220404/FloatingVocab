@@ -1,6 +1,7 @@
 """Composition root: builds the Qt app, wires components, owns the lifecycle."""
 
 import getpass
+import itertools
 import logging
 import signal
 
@@ -10,9 +11,23 @@ from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QMenu, QStyle, QSystemTrayIcon
 
 from app.core.constants import APP_ID, APP_NAME
+from app.models.vocabulary import Vocabulary
 from app.ui.widgets.floating_widget import FloatingWidget
 
 log = logging.getLogger(__name__)
+
+_DEMO_INTERVAL_MS = 4000
+_DEMO_WORDS = [
+    Vocabulary("serendipity", "sự tình cờ may mắn"),
+    Vocabulary("resilient", "kiên cường, có khả năng phục hồi nhanh"),
+    Vocabulary("ubiquitous", "có mặt ở khắp nơi, phổ biến"),
+    Vocabulary(
+        "procrastination",
+        "sự trì hoãn; thói quen chần chừ, để việc cần làm hôm nay sang ngày mai "
+        "dù biết rằng điều đó sẽ gây ra hậu quả không tốt cho công việc và cuộc sống",
+    ),
+    Vocabulary("break the ice", "phá vỡ bầu không khí ngượng ngùng"),
+]
 
 
 def _acquire_single_instance() -> QLocalServer | None:
@@ -43,9 +58,15 @@ def run(argv: list[str]) -> int:
 
     widget = FloatingWidget()
 
+    # ponytail: hard-coded demo cycle; replaced by RotationService + SQLite in Milestones 3-4
+    demo = itertools.cycle(_DEMO_WORDS)
+    show_next = lambda: widget.view.set_vocabulary(next(demo))  # noqa: E731
+    demo_timer = QTimer(interval=_DEMO_INTERVAL_MS, timeout=show_next)
+
+    next_action = QAction("Next word", widget, triggered=lambda: (show_next(), demo_timer.start()))
     reset_action = QAction("Reset position", widget, triggered=widget.move_to_default)
     quit_action = QAction("Quit", widget, triggered=app.quit)
-    actions = [reset_action, quit_action]
+    actions = [next_action, reset_action, quit_action]
 
     # Right-click on the widget shows the same menu as the tray.
     widget.addActions(actions)
@@ -69,6 +90,8 @@ def run(argv: list[str]) -> int:
     wake = QTimer(interval=250, timeout=lambda: None)
     wake.start()
 
+    show_next()
+    demo_timer.start()
     widget.move_to_default()
     widget.show()
     code = app.exec()

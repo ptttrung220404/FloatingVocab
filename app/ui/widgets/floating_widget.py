@@ -1,10 +1,11 @@
 """Frameless, translucent, always-on-top desktop widget."""
 
 from PySide6.QtCore import QPoint, QRect, QSize, Qt, QTimer
-from PySide6.QtGui import QColor, QGuiApplication, QMouseEvent, QPainter, QPaintEvent, QScreen
-from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
+from PySide6.QtGui import QColor, QGuiApplication, QMouseEvent, QPainter, QPaintEvent, QResizeEvent, QScreen
+from PySide6.QtWidgets import QLayout, QVBoxLayout, QWidget
 
-from app.core.constants import BACKDROP_ALPHA, CORNER_RADIUS, MIN_REACHABLE, SCREEN_MARGIN
+from app.core.constants import BACKDROP_ALPHA, CONTENT_MARGINS, CORNER_RADIUS, MIN_REACHABLE, SCREEN_MARGIN
+from app.ui.widgets.vocabulary_view import VocabularyView
 
 
 def default_position(available: QRect, size: QSize, margin: int = SCREEN_MARGIN) -> QPoint:
@@ -13,6 +14,21 @@ def default_position(available: QRect, size: QSize, margin: int = SCREEN_MARGIN)
         available.x() + available.width() - size.width() - margin,
         available.y() + available.height() - size.height() - margin,
     )
+
+
+def anchored_geometry(old: QRect, new_size: QSize, available: QRect) -> QRect:
+    """Resize keeping the edges nearest the screen border fixed, then keep it on-screen.
+
+    A widget parked bottom-right grows up/left; one parked top-left grows down/right.
+    """
+    x, y = old.x(), old.y()
+    if old.center().x() >= available.center().x():
+        x = old.x() + old.width() - new_size.width()
+    if old.center().y() >= available.center().y():
+        y = old.y() + old.height() - new_size.height()
+    x = max(available.x(), min(x, available.x() + available.width() - new_size.width()))
+    y = max(available.y(), min(y, available.y() + available.height() - new_size.height()))
+    return QRect(QPoint(x, y), new_size)
 
 
 def is_reachable(frame: QRect, screens: list[QRect], min_visible: int = MIN_REACHABLE) -> bool:
@@ -36,14 +52,20 @@ class FloatingWidget(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
 
-        # ponytail: placeholder text; replaced by VocabularyView in Milestone 2
-        label = QLabel("Floating Vocabulary")
-        label.setStyleSheet("color: white; font-size: 16pt;")
+        self.view = VocabularyView(self)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 10, 16, 10)
-        layout.addWidget(label)
+        layout.setContentsMargins(*CONTENT_MARGINS)
+        layout.setSizeConstraint(QLayout.SizeConstraint.SetFixedSize)  # window follows text size
+        layout.addWidget(self.view)
 
         self._watch_screens()
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        old = event.oldSize()
+        if self.isVisible() and old.isValid():
+            target = anchored_geometry(QRect(self.pos(), old), event.size(), self.screen().availableGeometry())
+            self.move(target.topLeft())
 
     # --- painting -----------------------------------------------------------
 
