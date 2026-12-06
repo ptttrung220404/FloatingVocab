@@ -10,7 +10,8 @@ from app.services.vocabulary_service import VocabularyError, VocabularyService
 
 @pytest.fixture
 def conn():
-    c = connect(":memory:")
+    c, created = connect(":memory:")
+    assert created
     yield c
     c.close()
 
@@ -31,10 +32,11 @@ def write_csv(tmp_path, text, encoding="utf-8"):
 
 def test_schema_created_once_and_reopen_keeps_data(tmp_path):
     db = tmp_path / "v.db"
-    c = connect(db)
+    c, _ = connect(db)
     VocabularyService(VocabularyRepository(c)).add(Vocabulary("cat", "con mèo"))
     c.close()
-    c = connect(db)
+    c, created = connect(db)
+    assert not created
     assert c.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
     assert VocabularyRepository(c).count() == 1
     c.close()
@@ -42,7 +44,7 @@ def test_schema_created_once_and_reopen_keeps_data(tmp_path):
 
 def test_newer_schema_is_refused(tmp_path):
     db = tmp_path / "v.db"
-    c = connect(db)
+    c, _ = connect(db)
     c.execute(f"PRAGMA user_version = {SCHEMA_VERSION + 1}")
     c.close()
     with pytest.raises(RuntimeError):
@@ -59,7 +61,7 @@ def test_empty_database(service):
 
 
 def test_add_trims_and_returns_id(service):
-    v = service.add(Vocabulary("  cat ", " con mèo ", topic="  ", example=""))
+    v = service.add(Vocabulary("  cat ", " con mèo ", topics=["  "], example=""))
     assert v.id is not None
     assert service.get(v.id) == Vocabulary("cat", "con mèo", id=v.id)  # blank optionals -> None
 
@@ -79,7 +81,7 @@ def test_duplicate_is_case_insensitive_on_word(service):
 
 def test_update(service):
     v = service.add(Vocabulary("cat", "con mèo"))
-    service.update(Vocabulary("cat", "con mèo nhà", topic="Animals", id=v.id))
+    service.update(Vocabulary("cat", "con mèo nhà", topics=["Animals"], id=v.id))
     assert service.get(v.id).meaning == "con mèo nhà"
     assert service.topics() == ["Animals"]
 
@@ -100,9 +102,9 @@ def test_delete_cascades_history(service, conn):
 
 
 def test_learned_flag_and_filters(service):
-    a = service.add(Vocabulary("cat", "con mèo", topic="Animals"))
-    service.add(Vocabulary("dog", "con chó", topic="Animals"))
-    service.add(Vocabulary("run", "chạy", topic="Verbs"))
+    a = service.add(Vocabulary("cat", "con mèo", topics=["Animals"]))
+    service.add(Vocabulary("dog", "con chó", topics=["Animals"]))
+    service.add(Vocabulary("run", "chạy", topics=["Verbs"]))
     service.set_learned(a.id)
     assert [v.word for v in service.list_vocabulary(learned=False)] == ["dog", "run"]
     assert [v.word for v in service.list_vocabulary(topic="Animals", learned=True)] == ["cat"]
@@ -116,7 +118,7 @@ def test_import_with_header_and_excel_bom(service, tmp_path):
     path = write_csv(tmp_path, "Topic,Word,Meaning\nAnimals,cat,con mèo\nAnimals,dog,\"con chó, cẩu\"\n", "utf-8-sig")
     result = service.import_csv(path)
     assert (result.added, result.duplicates, result.errors) == (2, 0, [])
-    assert service.list_vocabulary()[1] == Vocabulary("dog", "con chó, cẩu", topic="Animals", id=2)
+    assert service.list_vocabulary()[1] == Vocabulary("dog", "con chó, cẩu", topics=["Animals"], id=2)
 
 
 def test_import_semicolon_delimiter_from_vietnamese_excel(service, tmp_path):
@@ -162,4 +164,72 @@ def test_bundled_sample_csv_imports_cleanly(service):
     result = service.import_csv(resource_path(SAMPLE_CSV))
     assert result.errors == []
     assert result.added == result.added + result.duplicates >= 40
-    assert all(v.topic for v in service.list_vocabulary())
+    assert all(v.topics for v in service.list_vocabulary())
+
+
+# --- topics (many-to-many) --------------------------------------------------
+
+
+def test_word_with_multiple_topics(service):
+    v = service.add(Vocabulary("commute", "đi làm hằng ngày", topics=["Work", "Daily life", "work", " "]))
+    assert service.get(v.id).topics == ["Daily life", "Work"]  # deduped case-insensitively, sorted
+    assert [w.word for w in service.list_vocabulary(topic="Work")] == ["commute"]
+    assert [w.word for w in service.list_vocabulary(topic="Daily life")] == ["commute"]
+    assert service.topics() == ["Daily life", "Work"]
+
+
+def test_topics_shared_between_words_and_case_insensitive(service, conn):
+    service.add(Vocabulary("deadline", "hạn chót", topics=["Work"]))
+    service.add(Vocabulary("colleague", "đồng nghiệp", topics=["WORK"]))
+    assert conn.execute("SELECT COUNT(*) FROM topic").fetchone()[0] == 1
+    assert len(service.list_vocabulary(topic="work")) == 2
+
+
+def test_update_replaces_topic_list(service):
+    v = service.add(Vocabulary("cat", "con mèo", topics=["Animals", "Pets"]))
+    service.update(Vocabulary("cat", "con mèo", topics=["Pets"], id=v.id))
+    assert service.get(v.id).topics == ["Pets"]
+    assert service.list_vocabulary(topic="Animals") == []
+
+
+def test_delete_word_removes_mapping_but_keeps_topic(service, conn):
+    v = service.add(Vocabulary("cat", "con mèo", topics=["Animals"]))
+    service.delete(v.id)
+    assert conn.execute("SELECT COUNT(*) FROM vocabulary_topic").fetchone()[0] == 0
+    assert service.topics() == ["Animals"]
+
+
+def test_csv_multiple_topics_in_one_cell(service, tmp_path):
+    path = write_csv(tmp_path, 'word,meaning,topics\ncommute,đi làm,Work|Daily life\nfly,bay,"Travel, Verbs"\n')
+    service.import_csv(path)
+    words = {v.word: v.topics for v in service.list_vocabulary()}
+    assert words == {"commute": ["Daily life", "Work"], "fly": ["Travel", "Verbs"]}
+
+
+def test_reimport_adds_new_topics_to_existing_word(service, tmp_path):
+    service.import_csv(write_csv(tmp_path, "word,meaning,topic\ncommute,đi làm,Work\n"))
+    result = service.import_csv(write_csv(tmp_path, "word,meaning,topic\ncommute,đi làm,Travel\n"))
+    assert (result.added, result.duplicates) == (0, 1)
+    assert service.list_vocabulary()[0].topics == ["Travel", "Work"]
+
+
+def test_migration_from_v1_moves_single_topic_into_mapping(tmp_path):
+    import sqlite3
+    from app.database import connection
+
+    db = tmp_path / "old.db"
+    old = sqlite3.connect(db)
+    old.executescript(connection._SCHEMA_V1 + "PRAGMA user_version = 1;")
+    old.execute("INSERT INTO vocabulary (word, meaning, topic) VALUES ('cat', 'con mèo', 'Animals')")
+    old.execute("INSERT INTO vocabulary (word, meaning, topic) VALUES ('dog', 'con chó', 'animals')")
+    old.execute("INSERT INTO vocabulary (word, meaning) VALUES ('run', 'chạy')")
+    old.commit()
+    old.close()
+
+    c, created = connect(db)
+    assert not created
+    svc = VocabularyService(VocabularyRepository(c))
+    assert {v.word: v.topics for v in svc.list_vocabulary()} == {"cat": ["Animals"], "dog": ["Animals"], "run": []}
+    columns = [r[1] for r in c.execute("PRAGMA table_info(vocabulary)")]
+    assert "topic" not in columns
+    c.close()

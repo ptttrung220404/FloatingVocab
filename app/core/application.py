@@ -10,8 +10,8 @@ from PySide6.QtGui import QAction
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QMessageBox, QStyle, QSystemTrayIcon
 
-from app.core.constants import APP_ID, APP_NAME, DB_FILENAME, SAMPLE_CSV
-from app.core.paths import app_data_dir, resource_path
+from app.core.constants import APP_ID, APP_NAME, SAMPLE_CSV
+from app.core.paths import database_path, resource_path
 from app.database.connection import connect
 from app.repositories.vocabulary_repository import VocabularyRepository
 from app.services.vocabulary_service import VocabularyError, VocabularyService
@@ -80,10 +80,9 @@ def run(argv: list[str]) -> int:
         log.info("%s is already running.", APP_NAME)
         return 0
 
-    db_path = app_data_dir() / DB_FILENAME
-    is_new_db = not db_path.exists()
+    db_path = database_path()
     try:
-        conn = connect(db_path)
+        conn, is_new_db = connect(db_path)
     except (sqlite3.DatabaseError, RuntimeError) as exc:
         log.exception("Cannot open %s", db_path)
         QMessageBox.critical(None, APP_NAME, f"Cannot open the vocabulary database:\n{db_path}\n\n{exc}")
@@ -116,16 +115,17 @@ def run(argv: list[str]) -> int:
     next_action = QAction("Next word", widget, triggered=next_now)
     import_action = QAction("Import CSV…", widget, triggered=import_csv)
     reset_action = QAction("Reset position", widget, triggered=widget.move_to_default)
-    quit_action = QAction("Quit", widget, triggered=app.quit)
-
-    # Right-click on the widget shows the same menu as the tray.
-    widget.addActions([next_action, import_action, reset_action, quit_action])
-    widget.setContextMenuPolicy(Qt.ContextMenuPolicy.ActionsContextMenu)
+    exit_action = QAction("Exit", widget, triggered=app.quit)
 
     menu = QMenu()
     menu.addActions([next_action, import_action])
     menu.addSeparator()
-    menu.addActions([reset_action, quit_action])
+    menu.addActions([reset_action, exit_action])
+
+    # Same menu from the ⚙ button, a right-click on the widget, and the tray icon.
+    widget.set_menu(menu)
+    widget.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+    widget.customContextMenuRequested.connect(lambda pos: menu.popup(widget.mapToGlobal(pos)))
     tray = QSystemTrayIcon(app.style().standardIcon(QStyle.StandardPixmap.SP_MessageBoxInformation))
     tray.setToolTip(APP_NAME)
     tray.setContextMenu(menu)

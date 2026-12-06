@@ -4,7 +4,7 @@ import os
 import sys
 from pathlib import Path
 
-from app.core.constants import APP_ID
+from app.core.constants import APP_ID, DB_FILENAME, DEV_DB_PATH
 
 
 def app_data_dir() -> Path:
@@ -12,6 +12,14 @@ def app_data_dir() -> Path:
     path = Path(os.environ.get("APPDATA") or Path.home()) / APP_ID
     path.mkdir(parents=True, exist_ok=True)
     return path
+
+
+def database_path() -> Path:
+    """From source: the project's data/dictionary.db (easy to inspect while developing).
+    Packaged .exe: %APPDATA%, because the install folder is usually read-only."""
+    if getattr(sys, "frozen", False):
+        return app_data_dir() / DB_FILENAME
+    return resource_path(DEV_DB_PATH)
 
 
 def resource_path(relative: str) -> Path:

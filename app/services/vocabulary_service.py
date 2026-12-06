@@ -3,6 +3,7 @@
 import csv
 import io
 import itertools
+import re
 import sqlite3
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -10,7 +11,8 @@ from pathlib import Path
 from app.models.vocabulary import Vocabulary
 from app.repositories.vocabulary_repository import VocabularyRepository
 
-CSV_FIELDS = ("word", "meaning", "pronunciation", "example", "topic")
+CSV_FIELDS = ("word", "meaning", "pronunciation", "example", "topics")
+_TOPIC_SPLIT = re.compile(r"[|,;]")  # "Work|Travel" -> two topics
 
 
 class VocabularyError(ValueError):
@@ -40,8 +42,20 @@ def normalize(vocab: Vocabulary) -> Vocabulary:
         meaning=meaning,
         pronunciation=clean(vocab.pronunciation),
         example=clean(vocab.example),
-        topic=clean(vocab.topic),
+        topics=normalize_topics(vocab.topics),
     )
+
+
+def normalize_topics(topics: list[str] | str | None) -> list[str]:
+    """Accept a list or a "A|B" string; trim, drop blanks, dedupe case-insensitively."""
+    if isinstance(topics, str):
+        topics = _TOPIC_SPLIT.split(topics)
+    result: dict[str, str] = {}
+    for name in topics or []:
+        name = name.strip()
+        if name:
+            result.setdefault(name.casefold(), name)
+    return list(result.values())
 
 
 def parse_csv(path: str | Path) -> tuple[list[Vocabulary], list[str]]:
@@ -49,7 +63,8 @@ def parse_csv(path: str | Path) -> tuple[list[Vocabulary], list[str]]:
 
     Accepts a header row (any order, case-insensitive; needs `word` and `meaning`) or
     no header (columns in CSV_FIELDS order). Delimiter `,` `;` or tab — Excel in
-    Vietnamese locale saves with `;`.
+    Vietnamese locale saves with `;`. The `topic`/`topics` column may list several
+    topics separated by `|` (or `,` / `;` when the cell is quoted).
     """
     try:
         text = Path(path).read_text(encoding="utf-8-sig")
@@ -65,6 +80,7 @@ def parse_csv(path: str | Path) -> tuple[list[Vocabulary], list[str]]:
     reader = csv.reader(io.StringIO(text), delimiter=delimiter)
     first = next(reader)
     names = [c.strip().lower() for c in first]
+    names = ["topics" if n == "topic" else n for n in names]  # either header name works
     if "word" in names and "meaning" in names:
         columns = {f: names.index(f) for f in CSV_FIELDS if f in names}
         rows = reader

@@ -2,9 +2,17 @@
 
 from PySide6.QtCore import QPoint, QRect, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QGuiApplication, QMouseEvent, QPainter, QPaintEvent, QResizeEvent, QScreen
-from PySide6.QtWidgets import QLayout, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLayout, QMenu, QToolButton, QWidget
 
-from app.core.constants import BACKDROP_ALPHA, CONTENT_MARGINS, CORNER_RADIUS, MIN_REACHABLE, SCREEN_MARGIN
+from app.core.constants import (
+    BACKDROP_ALPHA,
+    CONTENT_MARGINS,
+    CORNER_RADIUS,
+    MENU_BUTTON_SPACING,
+    MENU_BUTTON_STYLE,
+    MIN_REACHABLE,
+    SCREEN_MARGIN,
+)
 from app.ui.widgets.vocabulary_view import VocabularyView
 
 
@@ -53,10 +61,21 @@ class FloatingWidget(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
 
         self.view = VocabularyView(self)
-        layout = QVBoxLayout(self)
+
+        self.menu_button = QToolButton(self)
+        self.menu_button.setText("⚙︎")  # gear, text (not emoji) presentation
+        self.menu_button.setToolTip("Menu")
+        self.menu_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.menu_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.menu_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.menu_button.setStyleSheet(MENU_BUTTON_STYLE)
+
+        layout = QHBoxLayout(self)
         layout.setContentsMargins(*CONTENT_MARGINS)
+        layout.setSpacing(MENU_BUTTON_SPACING)
         layout.setSizeConstraint(QLayout.SizeConstraint.SetFixedSize)  # window follows text size
         layout.addWidget(self.view)
+        layout.addWidget(self.menu_button, 0, Qt.AlignmentFlag.AlignTop)
 
         self._watch_screens()
 
@@ -66,6 +85,10 @@ class FloatingWidget(QWidget):
         if self.isVisible() and old.isValid():
             target = anchored_geometry(QRect(self.pos(), old), event.size(), self.screen().availableGeometry())
             self.move(target.topLeft())
+
+    def set_menu(self, menu: QMenu) -> None:
+        """Menu shown by the top-right button."""
+        self.menu_button.setMenu(menu)
 
     # --- painting -----------------------------------------------------------
 
