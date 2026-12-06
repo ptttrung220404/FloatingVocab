@@ -4,7 +4,7 @@ __pycache__/
 .pytest_cache/
 build/
 dist/
-*.spec
 data/dictionary.db
 data/settings.json
 data/settings.json.bad
+data/app.log*

@@ -45,6 +45,20 @@ pytest              # automated tests
 - **Hover** the text to see the full entry when a long meaning is cut off with “…”.
 - Launching a second copy does not start another instance; it brings the existing widget back into view.
 
+## Build the Windows app
+
+```bat
+build.bat
+```
+
+Runs the test suite, then PyInstaller (`FloatingVocabulary.spec`) and produces
+`dist\FloatingVocabulary\` (~68 MB, one folder). Copy the **whole folder** anywhere and run
+`FloatingVocabulary.exe` — no Python needed on the target PC.
+
+- `FloatingVocabulary.exe --quit` asks a running copy to exit cleanly (useful for scripts / before updating).
+- The packaged app keeps its data in `%APPDATA%\FloatingVocabulary\`, separate from `data\` used by `run.bat`.
+  To take your words along, exit the app and copy `data\dictionary.db` (and optionally `settings.json`) there.
+
 ## Your data
 
 `dictionary.db` (SQLite) and `settings.json` live in:
@@ -53,6 +67,7 @@ pytest              # automated tests
 - Packaged `.exe` (Milestone 6): `%APPDATA%\FloatingVocabulary\`, because the install folder is usually read-only.
 
 An unreadable `settings.json` is renamed to `settings.json.bad` and defaults are used; invalid single values fall back to their default.
+`app.log` (same folder, rotated at 512 KB) records startup, shutdown, warnings and any unexpected error — check it first if something misbehaves.
 
 Tables: `vocabulary` (word, meaning, pronunciation, example, is_learned), `topic`, and
 `vocabulary_topic` mapping words to topics — one word can have many topics.
@@ -77,7 +92,9 @@ commute,đi lại hằng ngày,/kəˈmjuːt/,My commute takes an hour.,Work|Dail
 ## Project structure
 
 ```
-main.py                         entry point
+main.py                         entry point, file logging, uncaught-exception logging
+FloatingVocabulary.spec         PyInstaller build definition (used by build.bat)
+build.bat / run.bat             build the .exe / run from source without a console
 app/core/application.py         composition root, tray, lifecycle, single instance
 app/core/constants.py           defaults
 app/ui/widgets/floating_widget.py  frameless translucent always-on-top window
@@ -105,11 +122,31 @@ tests/                          pytest suite
   - Many-to-many topics (`topic` + `vocabulary_topic`, schema v2 with automatic migration), ⚙ menu button on the widget, database in `data/` when running from source
 - [x] **M4 – Rotation engine:** RotationService (random, no repeats within the last 20 shown, learned words skipped, empty-state), persisted + pruned display history, QTimer interval with manual *Next word* restarting the countdown, *Mark as learned*
 - [x] **M5 – Settings & interaction:** SettingsService (validated JSON, atomic save, corrupt-file backup), settings dialog, interval + topic quick menus, remembered position, global hotkeys, click-through toggle, background opacity / font / colours, always-on-top toggle, word manager
-- [ ] M6 – Testing & packaging (PyInstaller)
+- [x] **M6 – Testing & packaging:** 83 automated tests, PyInstaller one-folder build (68 MB, unused Qt OpenGL/translations stripped), file logging, `--quit`, verified exe startup/shutdown, persistence, CPU and memory
+
+## Verification
+
+Automated: `pytest` (83 tests — services, repositories, migrations, CSV import, rotation incl. timer,
+settings validation, hotkey parsing, dialogs, view wrapping/fade, window geometry).
+
+Measured on the packaged exe (Windows 11, 5 s rotation, 2-minute soak): startup to running < 0.5 s,
+average CPU 0.1 %, private memory flat at ~30 MB (no growth), clean exit code 0 via `--quit`,
+database and settings persist across restarts, second launch refused, global hotkey works.
+
+Manual checklist (desktop behaviour that cannot be unit-tested):
+
+- [ ] Widget is transparent around the rounded backdrop and stays above a maximised window
+- [ ] Dragging works, including onto a second monitor and across monitors with different scaling
+- [ ] Unplugging the monitor the widget is on brings it back to a visible screen
+- [ ] Click-through: clicks reach the app underneath; `Ctrl+Alt+C` / tray menu turns it off
+- [ ] Hotkeys work while another app has focus; the widget never steals focus or typing
+- [ ] Position, interval, topic and appearance survive a restart
+- [ ] Exit from the ⚙ menu removes the widget and the tray icon
 
 ## Known limitations
 
 - Always-on-top cannot stay above exclusive-fullscreen games or UAC prompts (Windows behaviour).
+- No installer or start-with-Windows option; the exe is unsigned, so Windows SmartScreen may warn on first run ("More info → Run anyway"). The exe uses the default icon.
 - Topic selection is one topic or all; several topics at once is not supported yet.
 - Hotkeys need Ctrl, Alt or Win plus a letter, digit, F-key, arrow, Space or navigation key. A hotkey already taken by another app is reported via a tray notification.
 - Topics can be added or reassigned per word, but not renamed or deleted from the UI (use DB Browser).

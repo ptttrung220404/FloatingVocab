@@ -4,6 +4,9 @@ APP_NAME = "Floating Vocabulary"
 APP_ID = "FloatingVocabulary"  # single-instance pipe name and %APPDATA% folder name
 DB_FILENAME = "dictionary.db"
 SETTINGS_FILENAME = "settings.json"
+LOG_FILENAME = "app.log"
+LOG_MAX_BYTES = 512 * 1024
+LOG_BACKUPS = 2
 DEV_DATA_DIR = "data"  # holds the database and settings when running from source
 SAMPLE_CSV = "data/sample_vocabulary.csv"  # seeds a brand-new database
 

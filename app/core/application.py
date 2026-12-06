@@ -30,12 +30,18 @@ log = logging.getLogger(__name__)
 _MAX_ERRORS_SHOWN = 10
 
 
-def _acquire_single_instance() -> QLocalServer | None:
-    """Return a listening server, or None if another instance already runs for this user."""
+_MSG_SHOW, _MSG_QUIT = b"show", b"quit"
+
+
+def _acquire_single_instance(message: bytes = _MSG_SHOW) -> QLocalServer | None:
+    """Return a listening server, or None if another instance already runs for this user
+    (it is then sent `message`: show the widget, or quit)."""
     name = f"{APP_ID}-{getpass.getuser()}"
     probe = QLocalSocket()
     probe.connectToServer(name)
     if probe.waitForConnected(200):
+        probe.write(message)
+        probe.waitForBytesWritten(500)
         probe.disconnectFromServer()
         return None
     server = QLocalServer()
@@ -90,10 +96,16 @@ def run(argv: list[str]) -> int:
     app.setApplicationName(APP_NAME)
     app.setQuitOnLastWindowClosed(False)  # the tray keeps the app alive
 
+    if "--quit" in argv:  # ask a running instance to exit cleanly; never starts the app
+        if _acquire_single_instance(_MSG_QUIT) is None:
+            log.info("Asked the running instance to quit.")
+        return 0
+
     server = _acquire_single_instance()
     if server is None:
         log.info("%s is already running.", APP_NAME)
         return 0
+    log.info("Starting %s", APP_NAME)
 
     db_path = database_path()
     try:
@@ -289,8 +301,20 @@ def run(argv: list[str]) -> int:
     rotation.vocabulary_changed.connect(view.set_vocabulary)
     rotation.vocabulary_changed.connect(lambda vocab: learned_action.setEnabled(vocab is not None))
 
-    # A second launch brings the existing widget back into view.
-    server.newConnection.connect(lambda: (widget.show(), widget.ensure_reachable()))
+    def on_instance_message() -> None:
+        """A second launch brings the widget back into view; `--quit` exits cleanly."""
+        while (sock := server.nextPendingConnection()) is not None:
+            sock.waitForReadyRead(200)
+            message = bytes(sock.readAll().data())
+            sock.disconnectFromServer()
+            if message == _MSG_QUIT:
+                log.info("Quit requested by another process.")
+                app.quit()
+            else:
+                widget.show()
+                widget.ensure_reachable()
+
+    server.newConnection.connect(on_instance_message)
 
     # Ctrl+C in a terminal: Qt's loop blocks Python signal handlers, so wake it periodically.
     signal.signal(signal.SIGINT, lambda *_: app.quit())
@@ -309,6 +333,7 @@ def run(argv: list[str]) -> int:
     try:
         return app.exec()
     finally:
+        log.info("Shutting down")
         hotkeys.unregister_all()
         tray.hide()  # removes the tray icon immediately instead of on mouse-over
         conn.close()
