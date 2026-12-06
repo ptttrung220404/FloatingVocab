@@ -34,6 +34,7 @@ class RotationService(QObject):
         self._vocabulary = vocabulary
         self._history = history
         self._recent_window = recent_window
+        self._topic: str | None = None
         self._rng = rng or random.Random()
         self._current: Vocabulary | None = None
         self._timer = QTimer(self)
@@ -47,6 +48,14 @@ class RotationService(QObject):
     @property
     def interval_ms(self) -> int:
         return self._timer.interval()
+
+    @property
+    def topic(self) -> str | None:
+        return self._topic
+
+    def set_topic(self, topic: str | None) -> None:
+        """Restrict rotation to one topic (None = all). Takes effect from the next word."""
+        self._topic = topic
 
     def set_interval(self, interval_ms: int) -> None:
         self._timer.setInterval(interval_ms)  # an active timer restarts with the new interval
@@ -69,8 +78,8 @@ class RotationService(QObject):
         self._timer.start()
 
     def pick_next(self) -> Vocabulary | None:
-        """Choose and record the next word. None if no unlearned words exist."""
-        ids = self._vocabulary.ids(learned=False)
+        """Choose and record the next word. None if no unlearned words exist (in the topic)."""
+        ids = self._vocabulary.ids(topic=self._topic, learned=False)
         if not ids:
             return None
         # Never more than len-1, so with few words there is always a candidate.

@@ -130,3 +130,20 @@ def test_empty_database_emits_none(conn):
     rotation.next()
     rotation.stop()
     assert received == [None] and rotation.current is None
+
+
+def test_topic_filter_limits_rotation(conn):
+    repo = VocabularyRepository(conn)
+    repo.add(Vocabulary("deadline", "hạn chót", topics=["Work"]))
+    repo.add(Vocabulary("luggage", "hành lý", topics=["Travel"]))
+    repo.add(Vocabulary("commute", "đi làm", topics=["Work", "Travel"]))
+    rotation = RotationService(repo, HistoryRepository(conn, keep=1000), 60_000, 5, rng=random.Random(3))
+
+    rotation.set_topic("Work")
+    assert {rotation.pick_next().word for _ in range(20)} == {"deadline", "commute"}
+    rotation.set_topic("Travel")
+    assert {rotation.pick_next().word for _ in range(20)} == {"luggage", "commute"}
+    rotation.set_topic("Nonexistent")
+    assert rotation.pick_next() is None
+    rotation.set_topic(None)
+    assert {rotation.pick_next().word for _ in range(30)} == {"deadline", "luggage", "commute"}

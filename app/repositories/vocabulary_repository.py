@@ -30,6 +30,21 @@ def _from_row(row: sqlite3.Row) -> Vocabulary:
     )
 
 
+def _filters(topic: str | None, learned: bool | None) -> tuple[str, list]:
+    """WHERE clause over alias `v` for an optional topic and learned state."""
+    clauses, params = [], []
+    if topic is not None:
+        clauses.append(
+            "v.id IN (SELECT vt2.vocabulary_id FROM vocabulary_topic vt2"
+            " JOIN topic t2 ON t2.id = vt2.topic_id WHERE t2.name = ?)"
+        )
+        params.append(topic)
+    if learned is not None:
+        clauses.append("v.is_learned = ?")
+        params.append(int(learned))
+    return (f"WHERE {' AND '.join(clauses)}" if clauses else ""), params
+
+
 def _params(v: Vocabulary) -> tuple:
     return (v.word, v.meaning, v.pronunciation, v.example, int(v.is_learned))
 
@@ -108,27 +123,14 @@ class VocabularyRepository:
         return _from_row(row) if row else None
 
     def list_all(self, topic: str | None = None, learned: bool | None = None) -> list[Vocabulary]:
-        clauses, params = [], []
-        if topic is not None:
-            clauses.append(
-                "v.id IN (SELECT vt2.vocabulary_id FROM vocabulary_topic vt2"
-                " JOIN topic t2 ON t2.id = vt2.topic_id WHERE t2.name = ?)"
-            )
-            params.append(topic)
-        if learned is not None:
-            clauses.append("v.is_learned = ?")
-            params.append(int(learned))
-        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        where, params = _filters(topic, learned)
         rows = self._conn.execute(f"{_SELECT} {where} GROUP BY v.id ORDER BY v.id", params)
         return [_from_row(r) for r in rows]
 
-    def ids(self, learned: bool | None = None) -> list[int]:
+    def ids(self, topic: str | None = None, learned: bool | None = None) -> list[int]:
         """Just the ids — cheap enough to call on every rotation tick."""
-        if learned is None:
-            rows = self._conn.execute("SELECT id FROM vocabulary ORDER BY id")
-        else:
-            rows = self._conn.execute("SELECT id FROM vocabulary WHERE is_learned = ? ORDER BY id", (int(learned),))
-        return [r[0] for r in rows]
+        where, params = _filters(topic, learned)
+        return [r[0] for r in self._conn.execute(f"SELECT v.id FROM vocabulary v {where} ORDER BY v.id", params)]
 
     def topics(self) -> list[str]:
         return [r[0] for r in self._conn.execute("SELECT name FROM topic ORDER BY name COLLATE NOCASE")]

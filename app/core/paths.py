@@ -4,7 +4,7 @@ import os
 import sys
 from pathlib import Path
 
-from app.core.constants import APP_ID, DB_FILENAME, DEV_DB_PATH
+from app.core.constants import APP_ID, DB_FILENAME, DEV_DATA_DIR, SETTINGS_FILENAME
 
 
 def app_data_dir() -> Path:
@@ -14,12 +14,21 @@ def app_data_dir() -> Path:
     return path
 
 
-def database_path() -> Path:
-    """From source: the project's data/dictionary.db (easy to inspect while developing).
+def user_data_dir() -> Path:
+    """Where the database and settings live.
+    From source: the project's data/ folder (easy to inspect while developing).
     Packaged .exe: %APPDATA%, because the install folder is usually read-only."""
     if getattr(sys, "frozen", False):
-        return app_data_dir() / DB_FILENAME
-    return resource_path(DEV_DB_PATH)
+        return app_data_dir()
+    return resource_path(DEV_DATA_DIR)
+
+
+def database_path() -> Path:
+    return user_data_dir() / DB_FILENAME
+
+
+def settings_path() -> Path:
+    return user_data_dir() / SETTINGS_FILENAME
 
 
 def resource_path(relative: str) -> Path:

@@ -1,16 +1,26 @@
 """Frameless, translucent, always-on-top desktop widget."""
 
-from PySide6.QtCore import QPoint, QRect, QSize, Qt, QTimer
-from PySide6.QtGui import QColor, QGuiApplication, QMouseEvent, QPainter, QPaintEvent, QResizeEvent, QScreen
+from PySide6.QtCore import QPoint, QRect, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import (
+    QColor,
+    QGuiApplication,
+    QMouseEvent,
+    QMoveEvent,
+    QPainter,
+    QPaintEvent,
+    QResizeEvent,
+    QScreen,
+)
 from PySide6.QtWidgets import QHBoxLayout, QLayout, QMenu, QToolButton, QWidget
 
 from app.core.constants import (
-    BACKDROP_ALPHA,
+    BACKGROUND_OPACITY,
     CONTENT_MARGINS,
     CORNER_RADIUS,
     MENU_BUTTON_SPACING,
     MENU_BUTTON_STYLE,
     MIN_REACHABLE,
+    POSITION_SAVE_DELAY_MS,
     SCREEN_MARGIN,
 )
 from app.ui.widgets.vocabulary_view import VocabularyView
@@ -49,6 +59,8 @@ def is_reachable(frame: QRect, screens: list[QRect], min_visible: int = MIN_REAC
 
 
 class FloatingWidget(QWidget):
+    position_changed = Signal(QPoint)  # emitted once the widget has stopped moving
+
     def __init__(self) -> None:
         super().__init__(
             None,
@@ -59,6 +71,11 @@ class FloatingWidget(QWidget):
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self._backdrop_alpha = 0
+        self.set_background_opacity(BACKGROUND_OPACITY)
+
+        self._position_timer = QTimer(self, singleShot=True, interval=POSITION_SAVE_DELAY_MS)
+        self._position_timer.timeout.connect(lambda: self.position_changed.emit(self.pos()))
 
         self.view = VocabularyView(self)
 
@@ -86,9 +103,44 @@ class FloatingWidget(QWidget):
             target = anchored_geometry(QRect(self.pos(), old), event.size(), self.screen().availableGeometry())
             self.move(target.topLeft())
 
+    def moveEvent(self, event: QMoveEvent) -> None:
+        super().moveEvent(event)
+        if self.isVisible():
+            self._position_timer.start()  # debounce: a drag produces many move events
+
     def set_menu(self, menu: QMenu) -> None:
         """Menu shown by the top-right button."""
         self.menu_button.setMenu(menu)
+
+    # --- appearance and behaviour switches ----------------------------------
+
+    def set_background_opacity(self, percent: int) -> None:
+        # Alpha >= 1: fully transparent pixels of a layered window ignore the mouse on Windows,
+        # which would make a 0 % backdrop impossible to drag.
+        self._backdrop_alpha = max(1, round(255 * percent / 100))
+        self.update()
+
+    def set_always_on_top(self, on: bool) -> None:
+        self._set_window_flag(Qt.WindowType.WindowStaysOnTopHint, on)
+
+    def set_click_through(self, on: bool) -> None:
+        """Mouse events pass to the windows below. The ⚙ button is hidden since it can't be clicked;
+        the tray menu and the global hotkey turn the mode off again."""
+        self.menu_button.setVisible(not on)
+        self._set_window_flag(Qt.WindowType.WindowTransparentForInput, on)
+
+    def is_click_through(self) -> bool:
+        return bool(self.windowFlags() & Qt.WindowType.WindowTransparentForInput)
+
+    def _set_window_flag(self, flag: Qt.WindowType, on: bool) -> None:
+        if bool(self.windowFlags() & flag) == on:
+            return
+        # Changing flags re-creates the native window and hides it; restore position and visibility.
+        pos, visible = self.pos(), self.isVisible()
+        self.setWindowFlag(flag, on)
+        self.move(pos)
+        if visible:
+            self.show()
 
     # --- painting -----------------------------------------------------------
 
@@ -96,7 +148,7 @@ class FloatingWidget(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(0, 0, 0, BACKDROP_ALPHA))
+        painter.setBrush(QColor(0, 0, 0, self._backdrop_alpha))
         painter.drawRoundedRect(self.rect(), CORNER_RADIUS, CORNER_RADIUS)
 
     # --- dragging -----------------------------------------------------------

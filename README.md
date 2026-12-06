@@ -26,17 +26,33 @@ pytest              # automated tests
 ```
 
 - **Move:** drag the widget with the left mouse button.
-- **Menu:** the ⚙ button at the top right, a right-click on the widget, or the tray icon → *Next word* / *Mark as learned* / *Import CSV…* / *Reset position* / *Exit*.
-- **Rotation:** a new random word every 30 s. Words shown recently (last 20, remembered across restarts) are not repeated; learned words are skipped.
+- **Menu:** the ⚙ button at the top right, a right-click on the widget, or the tray icon:
+  - *Next word*, *Mark as learned*
+  - *Change every* ▸ 10 s · 20 s · 30 s · 1 min · 2 min · 5 min (any 5–3600 s in Settings)
+  - *Topic* ▸ All topics or a single topic
+  - *Manage words…* — search, filter by topic / learned, add, edit, delete, mark learned / learning
+  - *Import CSV…*, *Settings…*, *Click-through*, *Reset position*, *Exit*
+- **Rotation:** a new random word at the chosen interval. Words shown recently (last 20, remembered across restarts) are not repeated; learned words are skipped.
+- **Global hotkeys** (work from any app; change them in Settings):
+
+  | Hotkey | Action |
+  |---|---|
+  | `Ctrl+Alt+N` | Next word |
+  | `Ctrl+Alt+C` | Toggle click-through |
+  | `Ctrl+Alt+H` | Show / hide the widget |
+- **Click-through:** mouse clicks pass to the window underneath and the ⚙ button hides. Turn it off from the tray icon menu or `Ctrl+Alt+C`.
+- **Settings…:** interval, topic, background opacity, font, word/meaning size and colour, always on top, click-through, hotkeys. The widget position is remembered automatically.
 - **Hover** the text to see the full entry when a long meaning is cut off with “…”.
 - Launching a second copy does not start another instance; it brings the existing widget back into view.
 
 ## Your data
 
-SQLite database:
+`dictionary.db` (SQLite) and `settings.json` live in:
 
-- Running from source (`run.bat`): `data\dictionary.db` in the project folder (git-ignored), easy to open in DB Browser for SQLite.
-- Packaged `.exe` (Milestone 6): `%APPDATA%\FloatingVocabulary\dictionary.db`, because the install folder is usually read-only.
+- Running from source (`run.bat`): the project's `data\` folder (both git-ignored); open the database in DB Browser for SQLite.
+- Packaged `.exe` (Milestone 6): `%APPDATA%\FloatingVocabulary\`, because the install folder is usually read-only.
+
+An unreadable `settings.json` is renamed to `settings.json.bad` and defaults are used; invalid single values fall back to their default.
 
 Tables: `vocabulary` (word, meaning, pronunciation, example, is_learned), `topic`, and
 `vocabulary_topic` mapping words to topics — one word can have many topics.
@@ -73,11 +89,13 @@ app/repositories/vocabulary_repository.py  all SQL for vocabulary
 app/services/vocabulary_service.py         validation, CRUD, topics, CSV import
 app/services/rotation_service.py           next-word selection + QTimer, emits vocabulary_changed
 app/repositories/history_repository.py     display history (record, recent, prune)
+app/services/settings_service.py           Settings dataclass, validated JSON load / atomic save
+app/platform/windows_hotkeys.py            global hotkeys (Win32 RegisterHotKey) — only Windows-specific code
+app/ui/dialogs/settings_dialog.py          Settings dialog
+app/ui/dialogs/word_manager_dialog.py      word manager + add/edit form
 data/sample_vocabulary.csv      seed data for a new database
 tests/                          pytest suite
 ```
-
-Later milestones add `settings_service`, the settings dialog and `platform/` (global hotkeys).
 
 ## Status / development checklist
 
@@ -86,13 +104,12 @@ Later milestones add `settings_service`, the settings dialog and `platform/` (gl
 - [x] **M3 – Data management:** SQLite in %APPDATA% with schema versioning, repository + service, CRUD with validation, learned flag, topics, CSV import (header/no header, `,`/`;`/tab, error report), sample seed, *Import CSV…* menu
   - Many-to-many topics (`topic` + `vocabulary_topic`, schema v2 with automatic migration), ⚙ menu button on the widget, database in `data/` when running from source
 - [x] **M4 – Rotation engine:** RotationService (random, no repeats within the last 20 shown, learned words skipped, empty-state), persisted + pruned display history, QTimer interval with manual *Next word* restarting the countdown, *Mark as learned*
-- [ ] M5 – Settings & interaction (settings dialog, JSON persistence, global hotkeys, click-through, word manager)
+- [x] **M5 – Settings & interaction:** SettingsService (validated JSON, atomic save, corrupt-file backup), settings dialog, interval + topic quick menus, remembered position, global hotkeys, click-through toggle, background opacity / font / colours, always-on-top toggle, word manager
 - [ ] M6 – Testing & packaging (PyInstaller)
 
 ## Known limitations
 
-- Widget position is not remembered across restarts yet (arrives with settings in M5); it starts bottom-right of the primary screen.
 - Always-on-top cannot stay above exclusive-fullscreen games or UAC prompts (Windows behaviour).
-- Add/edit/delete/mark learned exist in the service layer but have no UI until the word manager (M5); use CSV import meanwhile.
-- Fonts, colours, sizes and the 30 s rotation interval are constants in `app/core/constants.py` until the settings dialog (M5).
-- *Mark as learned* has no undo in the UI yet; the word manager (M5) will allow un-marking (or set `is_learned = 0` in DB Browser).
+- Topic selection is one topic or all; several topics at once is not supported yet.
+- Hotkeys need Ctrl, Alt or Win plus a letter, digit, F-key, arrow, Space or navigation key. A hotkey already taken by another app is reported via a tray notification.
+- Topics can be added or reassigned per word, but not renamed or deleted from the UI (use DB Browser).

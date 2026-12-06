@@ -6,3 +6,5 @@ build/
 dist/
 *.spec
 data/dictionary.db
+data/settings.json
+data/settings.json.bad

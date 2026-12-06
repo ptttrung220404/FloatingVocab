@@ -4,19 +4,25 @@ import getpass
 import logging
 import signal
 import sqlite3
+from collections.abc import Callable
+from dataclasses import asdict, replace
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QAction
+from PySide6.QtCore import QPoint, Qt, QTimer
+from PySide6.QtGui import QAction, QActionGroup
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QMessageBox, QStyle, QSystemTrayIcon
 
-from app.core.constants import APP_ID, APP_NAME, HISTORY_KEEP, RECENT_WINDOW, ROTATION_INTERVAL_MS, SAMPLE_CSV
-from app.core.paths import database_path, resource_path
+from app.core.constants import APP_ID, APP_NAME, EMPTY_TEXT, HISTORY_KEEP, INTERVAL_PRESETS, RECENT_WINDOW, SAMPLE_CSV
+from app.core.paths import database_path, resource_path, settings_path
 from app.database.connection import connect
+from app.platform.windows_hotkeys import GlobalHotkeys
 from app.repositories.history_repository import HistoryRepository
 from app.repositories.vocabulary_repository import VocabularyRepository
 from app.services.rotation_service import RotationService
+from app.services.settings_service import Settings, SettingsService
 from app.services.vocabulary_service import VocabularyError, VocabularyService
+from app.ui.dialogs.settings_dialog import SettingsDialog
+from app.ui.dialogs.word_manager_dialog import WordManagerDialog
 from app.ui.widgets.floating_widget import FloatingWidget
 
 log = logging.getLogger(__name__)
@@ -51,7 +57,7 @@ def _seed_if_new(service: VocabularyService) -> None:
 
 
 def _import_csv_interactively(service: VocabularyService) -> bool:
-    """Ask for a CSV, import it, report the outcome. Returns True if any word was added."""
+    """Ask for a CSV, import it, report the outcome. Returns True if anything was imported."""
     path, _ = QFileDialog.getOpenFileName(None, "Import vocabulary CSV", "", "CSV files (*.csv);;All files (*)")
     if not path:
         return False
@@ -68,7 +74,15 @@ def _import_csv_interactively(service: VocabularyService) -> bool:
         if len(result.errors) > _MAX_ERRORS_SHOWN:
             lines.append(f"…and {len(result.errors) - _MAX_ERRORS_SHOWN} more")
     QMessageBox.information(None, "Import finished", "\n".join(lines))
-    return result.added > 0
+    return result.added + result.duplicates > 0  # duplicates may have gained topics
+
+
+def _interval_label(seconds: int) -> str:
+    return f"{seconds // 60} min" if seconds >= 60 and seconds % 60 == 0 else f"{seconds} s"
+
+
+def _empty_text(topic: str | None) -> str:
+    return f"No words to learn in “{topic}”" if topic else EMPTY_TEXT
 
 
 def run(argv: list[str]) -> int:
@@ -88,20 +102,49 @@ def run(argv: list[str]) -> int:
         log.exception("Cannot open %s", db_path)
         QMessageBox.critical(None, APP_NAME, f"Cannot open the vocabulary database:\n{db_path}\n\n{exc}")
         return 1
+
+    # --- services -----------------------------------------------------------
     vocabulary_repo = VocabularyRepository(conn)
     service = VocabularyService(vocabulary_repo)
     if is_new_db:
         _seed_if_new(service)
-    # ponytail: interval fixed until the settings dialog (Milestone 5) makes it configurable
+    settings_service = SettingsService(settings_path())
+    s = settings_service.settings
     rotation = RotationService(
-        vocabulary_repo, HistoryRepository(conn, keep=HISTORY_KEEP), ROTATION_INTERVAL_MS, RECENT_WINDOW
+        vocabulary_repo, HistoryRepository(conn, keep=HISTORY_KEEP), s.interval_seconds * 1000, RECENT_WINDOW
     )
+    rotation.set_topic(s.topic)
 
+    # --- widget -------------------------------------------------------------
     widget = FloatingWidget()
+    view = widget.view
 
-    def import_csv() -> None:
-        if _import_csv_interactively(service):
-            rotation.next()
+    def apply_appearance(st: Settings) -> None:
+        view.set_style(st.font_family, st.word_font_size, st.meaning_font_size, st.word_color, st.meaning_color)
+        view.set_empty_text(_empty_text(st.topic))
+        widget.set_background_opacity(st.background_opacity)
+        widget.set_always_on_top(st.always_on_top)
+        widget.set_click_through(st.click_through)
+
+    apply_appearance(s)
+
+    # --- menu ---------------------------------------------------------------
+    menu = QMenu()
+    modal_actions: list[QAction] = []
+
+    def run_modal(fn: Callable[[], None]) -> Callable[[], None]:
+        """Disable dialog-opening actions while one dialog is open (no stacked duplicates)."""
+
+        def wrapper() -> None:
+            for action in modal_actions:
+                action.setEnabled(False)
+            try:
+                fn()
+            finally:
+                for action in modal_actions:
+                    action.setEnabled(True)
+
+        return wrapper
 
     def mark_learned() -> None:
         current = rotation.current
@@ -113,18 +156,74 @@ def run(argv: list[str]) -> int:
             log.warning("Word %s vanished before it could be marked learned.", current.id)
         rotation.next()
 
-    next_action = QAction("Next word", widget, triggered=rotation.next)
-    learned_action = QAction("Mark as learned", widget, triggered=mark_learned)
-    import_action = QAction("Import CSV…", widget, triggered=import_csv)
-    reset_action = QAction("Reset position", widget, triggered=widget.move_to_default)
-    exit_action = QAction("Exit", widget, triggered=app.quit)
+    def import_csv() -> None:
+        if _import_csv_interactively(service):
+            rotation.next()
 
-    menu = QMenu()
-    menu.addActions([next_action, learned_action])
+    def manage_words() -> None:
+        dialog = WordManagerDialog(service)
+        dialog.exec()
+        if dialog.modified:
+            rotation.next()  # the shown word may have been edited, deleted or marked learned
+
+    def open_settings() -> None:
+        dialog = SettingsDialog(settings_service.settings, service.topics())
+        if dialog.exec():
+            settings_service.update(**asdict(dialog.result_settings()))
+
+    menu.addAction("Next word", rotation.next)
+    learned_action = menu.addAction("Mark as learned", mark_learned)
     menu.addSeparator()
-    menu.addAction(import_action)
+
+    interval_menu = menu.addMenu("Change every")
+    interval_group = QActionGroup(interval_menu)
+    for seconds in INTERVAL_PRESETS:
+        action = interval_menu.addAction(_interval_label(seconds))
+        action.setCheckable(True)
+        action.setData(seconds)
+        interval_group.addAction(action)
+        action.triggered.connect(lambda _=False, sec=seconds: settings_service.update(interval_seconds=sec))
+
+    topic_menu = menu.addMenu("Topic")
+
+    def rebuild_topic_menu() -> None:
+        """Topics can change any time (import, word manager), so build the list on open."""
+        topic_menu.clear()
+        group = QActionGroup(topic_menu)
+        current = settings_service.settings.topic
+        for label, value in [("All topics", None), *((t, t) for t in service.topics())]:
+            action = topic_menu.addAction(label)
+            action.setCheckable(True)
+            action.setChecked(value == current)
+            group.addAction(action)
+            action.triggered.connect(lambda _=False, v=value: settings_service.update(topic=v))
+            if value is None:
+                topic_menu.addSeparator()
+
+    topic_menu.aboutToShow.connect(rebuild_topic_menu)
+    rebuild_topic_menu()
     menu.addSeparator()
-    menu.addActions([reset_action, exit_action])
+
+    manage_action = menu.addAction("Manage words…", run_modal(manage_words))
+    import_action = menu.addAction("Import CSV…", run_modal(import_csv))
+    settings_action = menu.addAction("Settings…", run_modal(open_settings))
+    modal_actions += [manage_action, import_action, settings_action]
+    menu.addSeparator()
+
+    click_through_action = menu.addAction("Click-through")
+    click_through_action.setCheckable(True)
+    click_through_action.toggled.connect(lambda on: settings_service.update(click_through=on))
+    menu.addAction("Reset position", widget.move_to_default)
+    menu.addAction("Exit", app.quit)
+
+    def sync_menu_checks(st: Settings) -> None:
+        for action in interval_group.actions():
+            action.setChecked(action.data() == st.interval_seconds)
+        click_through_action.blockSignals(True)
+        click_through_action.setChecked(st.click_through)
+        click_through_action.blockSignals(False)
+
+    sync_menu_checks(s)
 
     # Same menu from the ⚙ button, a right-click on the widget, and the tray icon.
     widget.set_menu(menu)
@@ -138,6 +237,58 @@ def run(argv: list[str]) -> int:
     else:
         log.warning("System tray unavailable; use the widget's right-click menu to quit.")
 
+    # --- global hotkeys -----------------------------------------------------
+    hotkeys = GlobalHotkeys()
+
+    def toggle_click_through() -> None:
+        settings_service.update(click_through=not settings_service.settings.click_through)
+
+    def toggle_visible() -> None:
+        widget.setVisible(not widget.isVisible())
+        if widget.isVisible():
+            widget.ensure_reachable()
+
+    def register_hotkeys(st: Settings) -> None:
+        hotkeys.unregister_all()
+        problems = [
+            problem
+            for text, callback in (
+                (st.hotkey_next, rotation.next),
+                (st.hotkey_click_through, toggle_click_through),
+                (st.hotkey_show_hide, toggle_visible),
+            )
+            if (problem := hotkeys.register(text, callback))
+        ]
+        if problems:
+            log.warning("Hotkeys not registered: %s", problems)
+            tray.showMessage(APP_NAME, "Some hotkeys are unavailable:\n" + "\n".join(problems))
+
+    register_hotkeys(s)
+
+    # --- settings changes ---------------------------------------------------
+    def on_settings_changed(old: Settings, new: Settings) -> None:
+        if replace(old, position=new.position) == new:
+            return  # only the saved position moved; nothing to apply
+        if new.interval_seconds != old.interval_seconds:
+            rotation.set_interval(new.interval_seconds * 1000)
+        apply_appearance(new)
+        sync_menu_checks(new)
+        if (new.hotkey_next, new.hotkey_click_through, new.hotkey_show_hide) != (
+            old.hotkey_next,
+            old.hotkey_click_through,
+            old.hotkey_show_hide,
+        ):
+            register_hotkeys(new)
+        if new.topic != old.topic:
+            rotation.set_topic(new.topic)
+            rotation.next()
+
+    settings_service.changed.connect(on_settings_changed)
+    widget.position_changed.connect(lambda p: settings_service.update(position=(p.x(), p.y())))
+
+    rotation.vocabulary_changed.connect(view.set_vocabulary)
+    rotation.vocabulary_changed.connect(lambda vocab: learned_action.setEnabled(vocab is not None))
+
     # A second launch brings the existing widget back into view.
     server.newConnection.connect(lambda: (widget.show(), widget.ensure_reachable()))
 
@@ -146,13 +297,18 @@ def run(argv: list[str]) -> int:
     wake = QTimer(interval=250, timeout=lambda: None)
     wake.start()
 
-    rotation.vocabulary_changed.connect(widget.view.set_vocabulary)
-    rotation.vocabulary_changed.connect(lambda vocab: learned_action.setEnabled(vocab is not None))
-    rotation.start()
-    widget.move_to_default()
+    # --- start --------------------------------------------------------------
+    rotation.start()  # lays out the first word, so the widget knows its size
+    if s.position is not None:
+        widget.adjustSize()
+        widget.move(QPoint(*s.position))
+        widget.ensure_reachable()  # saved monitor may be gone
+    else:
+        widget.move_to_default()
     widget.show()
     try:
         return app.exec()
     finally:
+        hotkeys.unregister_all()
         tray.hide()  # removes the tray icon immediately instead of on mouse-over
         conn.close()

@@ -57,6 +57,10 @@ class VocabularyView(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_AlwaysShowToolTips)  # window is never active
         self._word_font = QFont(FONT_FAMILY, WORD_POINT_SIZE, QFont.Weight.DemiBold)
         self._meaning_font = QFont(FONT_FAMILY, MEANING_POINT_SIZE)
+        self._word_color = WORD_COLOR
+        self._meaning_color = MEANING_COLOR
+        self._empty_text = EMPTY_TEXT
+        self._shown: Vocabulary | None = None  # entry currently laid out (None = empty state)
         self._word_lines: list[str] = []
         self._meaning_lines: list[str] = []
         self._pending: object = _NOTHING
@@ -77,6 +81,21 @@ class VocabularyView(QWidget):
         else:
             self._apply_pending()
             self._fade_to(1.0)
+
+    def set_style(self, family: str, word_size: int, meaning_size: int, word_color: str, meaning_color: str) -> None:
+        """Change typography; the current entry is re-wrapped immediately."""
+        self._word_font = QFont(family, word_size, QFont.Weight.DemiBold)
+        self._meaning_font = QFont(family, meaning_size)
+        self._word_color, self._meaning_color = word_color, meaning_color
+        if self._word_lines or self._meaning_lines:
+            self._layout(self._shown)
+        self.update()
+
+    def set_empty_text(self, text: str) -> None:
+        self._empty_text = text
+        if self._shown is None and self._meaning_lines:
+            self._layout(None)
+            self.update()
 
     # --- layout -------------------------------------------------------------
 
@@ -103,10 +122,10 @@ class VocabularyView(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
         y = 0
-        y = self._draw_block(painter, y, self._word_lines, self._word_font, WORD_COLOR)
+        y = self._draw_block(painter, y, self._word_lines, self._word_font, self._word_color)
         if self._word_lines:
             y += LINE_GAP
-        self._draw_block(painter, y, self._meaning_lines, self._meaning_font, MEANING_COLOR)
+        self._draw_block(painter, y, self._meaning_lines, self._meaning_font, self._meaning_color)
 
     def _draw_block(self, painter: QPainter, y: int, lines: list[str], font: QFont, color: str) -> int:
         fm = QFontMetrics(font)
@@ -123,9 +142,13 @@ class VocabularyView(QWidget):
 
     def _apply_pending(self) -> None:
         vocab, self._pending = self._pending, _NOTHING
+        self._layout(vocab)
+
+    def _layout(self, vocab: Vocabulary | None) -> None:
+        self._shown = vocab
         if vocab is None:
             self._word_lines = []
-            self._meaning_lines = wrap_text(EMPTY_TEXT, self._meaning_font, MAX_TEXT_WIDTH, 1)
+            self._meaning_lines = wrap_text(self._empty_text, self._meaning_font, MAX_TEXT_WIDTH, 2)
         else:
             self._word_lines = wrap_text(vocab.word, self._word_font, MAX_TEXT_WIDTH, MAX_WORD_LINES)
             self._meaning_lines = wrap_text(vocab.meaning, self._meaning_font, MAX_TEXT_WIDTH, MAX_MEANING_LINES)
