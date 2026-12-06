@@ -4,7 +4,9 @@ User-tunable values move to SettingsService in Milestone 5; these stay as the de
 """
 
 APP_NAME = "Floating Vocabulary"
-APP_ID = "FloatingVocabulary"  # single-instance pipe name, later the %APPDATA% folder name
+APP_ID = "FloatingVocabulary"  # single-instance pipe name and %APPDATA% folder name
+DB_FILENAME = "vocabulary.db"
+SAMPLE_CSV = "data/sample_vocabulary.csv"  # seeds a brand-new database
 
 SCREEN_MARGIN = 24  # px gap between the widget and the screen edge at the default position
 MIN_REACHABLE = 40  # px of the widget that must stay on some screen so it can be grabbed again
