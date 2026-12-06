@@ -122,6 +122,14 @@ class VocabularyRepository:
         rows = self._conn.execute(f"{_SELECT} {where} GROUP BY v.id ORDER BY v.id", params)
         return [_from_row(r) for r in rows]
 
+    def ids(self, learned: bool | None = None) -> list[int]:
+        """Just the ids — cheap enough to call on every rotation tick."""
+        if learned is None:
+            rows = self._conn.execute("SELECT id FROM vocabulary ORDER BY id")
+        else:
+            rows = self._conn.execute("SELECT id FROM vocabulary WHERE is_learned = ? ORDER BY id", (int(learned),))
+        return [r[0] for r in rows]
+
     def topics(self) -> list[str]:
         return [r[0] for r in self._conn.execute("SELECT name FROM topic ORDER BY name COLLATE NOCASE")]
 

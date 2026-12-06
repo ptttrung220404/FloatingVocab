@@ -10,16 +10,17 @@ from PySide6.QtGui import QAction
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QMessageBox, QStyle, QSystemTrayIcon
 
-from app.core.constants import APP_ID, APP_NAME, SAMPLE_CSV
+from app.core.constants import APP_ID, APP_NAME, HISTORY_KEEP, RECENT_WINDOW, ROTATION_INTERVAL_MS, SAMPLE_CSV
 from app.core.paths import database_path, resource_path
 from app.database.connection import connect
+from app.repositories.history_repository import HistoryRepository
 from app.repositories.vocabulary_repository import VocabularyRepository
+from app.services.rotation_service import RotationService
 from app.services.vocabulary_service import VocabularyError, VocabularyService
 from app.ui.widgets.floating_widget import FloatingWidget
 
 log = logging.getLogger(__name__)
 
-_DEMO_INTERVAL_MS = 4000  # ponytail: becomes the rotation-interval setting in Milestones 4-5
 _MAX_ERRORS_SHOWN = 10
 
 
@@ -87,38 +88,41 @@ def run(argv: list[str]) -> int:
         log.exception("Cannot open %s", db_path)
         QMessageBox.critical(None, APP_NAME, f"Cannot open the vocabulary database:\n{db_path}\n\n{exc}")
         return 1
-    service = VocabularyService(VocabularyRepository(conn))
+    vocabulary_repo = VocabularyRepository(conn)
+    service = VocabularyService(vocabulary_repo)
     if is_new_db:
         _seed_if_new(service)
+    # ponytail: interval fixed until the settings dialog (Milestone 5) makes it configurable
+    rotation = RotationService(
+        vocabulary_repo, HistoryRepository(conn, keep=HISTORY_KEEP), ROTATION_INTERVAL_MS, RECENT_WINDOW
+    )
 
     widget = FloatingWidget()
 
-    # ponytail: sequential walk over unlearned words; replaced by RotationService in Milestone 4
-    position = 0
-
-    def show_next() -> None:
-        nonlocal position
-        words = service.list_vocabulary(learned=False)
-        widget.view.set_vocabulary(words[position % len(words)] if words else None)
-        position += 1
-
-    rotation_timer = QTimer(interval=_DEMO_INTERVAL_MS, timeout=show_next)
-
-    def next_now() -> None:
-        show_next()
-        rotation_timer.start()  # restart so a manual "next" gets a full interval
-
     def import_csv() -> None:
         if _import_csv_interactively(service):
-            next_now()
+            rotation.next()
 
-    next_action = QAction("Next word", widget, triggered=next_now)
+    def mark_learned() -> None:
+        current = rotation.current
+        if current is None:
+            return
+        try:
+            service.set_learned(current.id)
+        except VocabularyError:
+            log.warning("Word %s vanished before it could be marked learned.", current.id)
+        rotation.next()
+
+    next_action = QAction("Next word", widget, triggered=rotation.next)
+    learned_action = QAction("Mark as learned", widget, triggered=mark_learned)
     import_action = QAction("Import CSV…", widget, triggered=import_csv)
     reset_action = QAction("Reset position", widget, triggered=widget.move_to_default)
     exit_action = QAction("Exit", widget, triggered=app.quit)
 
     menu = QMenu()
-    menu.addActions([next_action, import_action])
+    menu.addActions([next_action, learned_action])
+    menu.addSeparator()
+    menu.addAction(import_action)
     menu.addSeparator()
     menu.addActions([reset_action, exit_action])
 
@@ -142,8 +146,9 @@ def run(argv: list[str]) -> int:
     wake = QTimer(interval=250, timeout=lambda: None)
     wake.start()
 
-    show_next()
-    rotation_timer.start()
+    rotation.vocabulary_changed.connect(widget.view.set_vocabulary)
+    rotation.vocabulary_changed.connect(lambda vocab: learned_action.setEnabled(vocab is not None))
+    rotation.start()
     widget.move_to_default()
     widget.show()
     try:

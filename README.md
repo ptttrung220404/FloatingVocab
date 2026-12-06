@@ -26,7 +26,8 @@ pytest              # automated tests
 ```
 
 - **Move:** drag the widget with the left mouse button.
-- **Menu:** the ⚙ button at the top right, a right-click on the widget, or the tray icon → *Next word* / *Import CSV…* / *Reset position* / *Exit*.
+- **Menu:** the ⚙ button at the top right, a right-click on the widget, or the tray icon → *Next word* / *Mark as learned* / *Import CSV…* / *Reset position* / *Exit*.
+- **Rotation:** a new random word every 30 s. Words shown recently (last 20, remembered across restarts) are not repeated; learned words are skipped.
 - **Hover** the text to see the full entry when a long meaning is cut off with “…”.
 - Launching a second copy does not start another instance; it brings the existing widget back into view.
 
@@ -39,7 +40,7 @@ SQLite database:
 
 Tables: `vocabulary` (word, meaning, pronunciation, example, is_learned), `topic`, and
 `vocabulary_topic` mapping words to topics — one word can have many topics.
-`display_history` records shown words (used from Milestone 4). A brand-new database is
+`display_history` records shown words (last 1000 kept) so rotation avoids recent repeats. A brand-new database is
 seeded with ~40 sample words from `data/sample_vocabulary.csv`.
 
 ## CSV import format
@@ -70,11 +71,13 @@ app/models/vocabulary.py        Vocabulary dataclass
 app/database/connection.py      SQLite connection, schema, versioning
 app/repositories/vocabulary_repository.py  all SQL for vocabulary
 app/services/vocabulary_service.py         validation, CRUD, topics, CSV import
+app/services/rotation_service.py           next-word selection + QTimer, emits vocabulary_changed
+app/repositories/history_repository.py     display history (record, recent, prune)
 data/sample_vocabulary.csv      seed data for a new database
 tests/                          pytest suite
 ```
 
-Later milestones add `rotation_service`, `history_repository`, `settings_service` and `platform/`.
+Later milestones add `settings_service`, the settings dialog and `platform/` (global hotkeys).
 
 ## Status / development checklist
 
@@ -82,7 +85,7 @@ Later milestones add `rotation_service`, `history_repository`, `settings_service
 - [x] **M2 – Vocabulary display:** word + meaning, Segoe UI typography, wrap to 360px with elision after 2/3 lines, fade transition, size changes anchored to the nearest screen edge
 - [x] **M3 – Data management:** SQLite in %APPDATA% with schema versioning, repository + service, CRUD with validation, learned flag, topics, CSV import (header/no header, `,`/`;`/tab, error report), sample seed, *Import CSV…* menu
   - Many-to-many topics (`topic` + `vocabulary_topic`, schema v2 with automatic migration), ⚙ menu button on the widget, database in `data/` when running from source
-- [ ] M4 – Rotation engine (timer, manual next, no recent repeats, history)
+- [x] **M4 – Rotation engine:** RotationService (random, no repeats within the last 20 shown, learned words skipped, empty-state), persisted + pruned display history, QTimer interval with manual *Next word* restarting the countdown, *Mark as learned*
 - [ ] M5 – Settings & interaction (settings dialog, JSON persistence, global hotkeys, click-through, word manager)
 - [ ] M6 – Testing & packaging (PyInstaller)
 
@@ -90,6 +93,6 @@ Later milestones add `rotation_service`, `history_repository`, `settings_service
 
 - Widget position is not remembered across restarts yet (arrives with settings in M5); it starts bottom-right of the primary screen.
 - Always-on-top cannot stay above exclusive-fullscreen games or UAC prompts (Windows behaviour).
-- Words come from SQLite but are shown in order every 4 s; random no-repeat rotation and history arrive in M4.
 - Add/edit/delete/mark learned exist in the service layer but have no UI until the word manager (M5); use CSV import meanwhile.
-- Fonts, colours and sizes are constants in `app/core/constants.py` until the settings dialog (M5).
+- Fonts, colours, sizes and the 30 s rotation interval are constants in `app/core/constants.py` until the settings dialog (M5).
+- *Mark as learned* has no undo in the UI yet; the word manager (M5) will allow un-marking (or set `is_learned = 0` in DB Browser).

@@ -32,6 +32,11 @@ LINE_GAP = 2  # px between word block and meaning block
 MAX_TEXT_WIDTH = 360  # px (logical); longer text wraps
 MAX_WORD_LINES = 2
 MAX_MEANING_LINES = 3  # beyond this the text is elided with "…"
-EMPTY_TEXT = "No vocabulary yet"
+EMPTY_TEXT = "No words to show — import a CSV"
 
 FADE_MS = 350  # duration of a full fade out or fade in
+
+# Rotation
+ROTATION_INTERVAL_MS = 30_000  # time each word stays on screen
+RECENT_WINDOW = 20  # a word is not repeated until this many others were shown (capped at count-1)
+HISTORY_KEEP = 1000  # display_history rows kept; older ones are pruned

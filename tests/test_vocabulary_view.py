@@ -2,6 +2,7 @@ from PySide6.QtCore import QCoreApplication, QElapsedTimer
 from PySide6.QtGui import QFont, QFontMetrics
 from PySide6.QtWidgets import QApplication
 
+from app.core.constants import EMPTY_TEXT
 from app.models.vocabulary import Vocabulary
 from app.ui.widgets.vocabulary_view import VocabularyView, wrap_text
 
@@ -58,4 +59,4 @@ def test_view_empty_state():
     view = VocabularyView()
     view.set_vocabulary(None)
     assert view._word_lines == []
-    assert view._meaning_lines == ["No vocabulary yet"]
+    assert view._meaning_lines == [EMPTY_TEXT]
