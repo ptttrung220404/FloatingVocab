@@ -147,3 +147,26 @@ def test_topic_filter_limits_rotation(conn):
     assert rotation.pick_next() is None
     rotation.set_topic(None)
     assert {rotation.pick_next().word for _ in range(30)} == {"deadline", "luggage", "commute"}
+
+
+def test_rotation_filters_by_cefr_level_and_unranked():
+    from app.core.constants import UNRANKED
+    from app.database.connection import connect
+    from app.models.vocabulary import Vocabulary
+    from app.repositories.history_repository import HistoryRepository
+    from app.repositories.vocabulary_repository import VocabularyRepository
+    from app.services.rotation_service import RotationService
+
+    conn, _ = connect(":memory:")
+    repo = VocabularyRepository(conn)
+    repo.add_many([Vocabulary("meet", "gặp", cefr="A1"), Vocabulary("amenity", "tiện nghi"),
+                   Vocabulary("anticipate", "dự đoán", cefr="B2", topics=["Work"])])
+    rotation = RotationService(repo, HistoryRepository(conn, keep=100), 1000, 0)
+    rotation.set_cefr("A1")
+    assert rotation.pick_next().word == "meet"
+    rotation.set_cefr(UNRANKED)
+    assert rotation.pick_next().word == "amenity"
+    rotation.set_topic("Work")
+    assert rotation.pick_next() is None  # filters combine: Work has no unranked word
+    rotation.set_cefr("B2")
+    assert rotation.pick_next().word == "anticipate"

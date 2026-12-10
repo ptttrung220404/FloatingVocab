@@ -30,6 +30,7 @@ pytest              # automated tests
   - *Next word*, *Mark as learned*, *Speak word*
   - *Change every* ▸ 10 s · 20 s · 30 s · 1 min · 2 min · 5 min (any 5–3600 s in Settings)
   - *Topic* ▸ All topics or a single topic
+  - *Level (CEFR)* ▸ All levels, A1–C2, or Unranked (words without a CEFR level); combines with the topic
   - *Manage words…* — search, filter by topic / learned, add, edit, delete, mark learned / learning
   - *Import CSV…*, *Settings…*, *Click-through*, *Reset position*, *Exit*
 - **Rotation:** a new random word at the chosen interval. Words shown recently (last 20, remembered across restarts) are not repeated; learned words are skipped.
@@ -50,19 +51,33 @@ pytest              # automated tests
 - **Hover** the text to see the full entry when a long meaning is cut off with “…”.
 - Launching a second copy does not start another instance; it brings the existing widget back into view.
 
-## Build the Windows app
+## Build and release
+
+Close the app first (Windows locks the files of a running `dist\FloatingVocabulary\`), then:
 
 ```bat
 build.bat
 ```
 
-Runs the test suite, then PyInstaller (`FloatingVocabulary.spec`) and produces
-`dist\FloatingVocabulary\` (~71 MB, one folder; unused Qt parts such as FFmpeg, Qt Quick and the virtual keyboard are stripped in the spec). Copy the **whole folder** anywhere and run
-`FloatingVocabulary.exe` — no Python needed on the target PC.
+1. Runs the test suite.
+2. Builds the **starter word list** `build\release\vocabulary.db` with `tools\import_toeic.py` from the TOEIC
+   pipeline (`D:\Document\TOEIC\_output`, or set `TOEIC_OUTPUT`). It is a fresh database: words, topics and
+   study groups only — no history, no learned marks, nothing from your own `data\dictionary.db`.
+   If the pipeline folder is missing, an existing `vocabulary.db` is reused; with neither, the build stops.
+3. Runs PyInstaller (`FloatingVocabulary.spec`, which bundles the word list) → `dist\FloatingVocabulary\` (~80 MB).
+4. Zips it → **`dist\FloatingVocabulary-windows.zip`** (~32 MB) — the file to send.
 
-- `FloatingVocabulary.exe --quit` asks a running copy to exit cleanly (useful for scripts / before updating).
-- The packaged app keeps its data in `%APPDATA%\FloatingVocabulary\`, separate from `data\` used by `run.bat`.
-  To take your words along, exit the app and copy `data\dictionary.db` (and optionally `settings.json`) there.
+**Sharing with a friend:** upload the zip, e.g. as a GitHub Release (*Releases → Draft a new release*, attach the zip;
+don't commit it — `build/` and `dist/` are git-ignored). Your friend unzips it anywhere and runs
+`FloatingVocabulary.exe`; no Python needed. Windows SmartScreen may warn once (unsigned): *More info → Run anyway*.
+
+**First run** copies the bundled word list to `%APPDATA%\FloatingVocabulary\dictionary.db`. That copy is the
+friend's own: later releases never overwrite it, so their learned words and history survive updates (new words in
+a later release don't reach an existing install yet — that needs the word-pack merge). To start over with the
+newest list, exit the app and delete that file.
+
+- `FloatingVocabulary.exe --quit` asks a running copy to exit cleanly.
+- `run.bat` (from source) keeps using `data\dictionary.db`, separate from the packaged app.
 
 ## macOS
 
@@ -70,7 +85,8 @@ The app runs on macOS from source; the same code is used, with these differences
 
 ```sh
 ./run.sh      # first run creates .venv (needs Python 3.12+) and installs requirements
-./build.sh    # tests, then dist/FloatingVocabulary.app (build on a Mac; PyInstaller can't cross-compile)
+./build.sh    # tests, word list, dist/FloatingVocabulary.app + dist/FloatingVocabulary-macos.zip (build on a Mac)
+              # word list: copy build/release/vocabulary.db from a Windows build, or set TOEIC_OUTPUT
 ```
 
 - Data (packaged app): `~/Library/Application Support/FloatingVocabulary/`; from source it is `data/` as on Windows.
@@ -93,10 +109,17 @@ The app runs on macOS from source; the same code is used, with these differences
 An unreadable `settings.json` is renamed to `settings.json.bad` and defaults are used; invalid single values fall back to their default.
 `app.log` (same folder, rotated at 512 KB) records startup, shutdown, warnings and any unexpected error — check it first if something misbehaves.
 
-Tables: `vocabulary` (word, meaning, pronunciation, example, is_learned), `topic`, and
+Tables: `vocabulary` (word, meaning, pronunciation, example, is_learned, plus part_of_speech, cefr, example_vi,
+kind, relevance, notes, occurrences, source), `topic`, and
 `vocabulary_topic` mapping words to topics — one word can have many topics.
-`display_history` records shown words (last 1000 kept) so rotation avoids recent repeats. A brand-new database is
-seeded with ~40 sample words from `data/sample_vocabulary.csv`.
+`study_group` holds reference groups (kind `sound` / `meaning` / `family`: similar-sounding words,
+confusing meanings, word families), browsed via *Confusing words…* in the menu —
+as a list, or as A/B **Flashcards** (Space flips, ←/→ move, Shuffle).
+A word that belongs to a sound/meaning group shows an amber **!** next to it: hover for the words it is
+confused with, click to open the browser filtered to it.
+`display_history` records shown words (last 1000 kept) so rotation avoids recent repeats. A brand-new database is empty.
+Load the TOEIC dataset (built in `D:\Document\TOEIC\_output`) with
+`python tools/import_toeic.py [OUTPUT_DIR] [DB_PATH]` — it replaces all words, topics, history and study groups.
 
 ## CSV import format
 
@@ -136,7 +159,9 @@ app/services/speech_service.py             text-to-speech with installed Windows
 app/platform/windows_hotkeys.py            global hotkeys (Win32 RegisterHotKey); reports unsupported elsewhere
 app/ui/dialogs/settings_dialog.py          Settings dialog
 app/ui/dialogs/word_manager_dialog.py      word manager + add/edit form
-data/sample_vocabulary.csv      seed data for a new database
+app/ui/dialogs/study_dialog.py             confusing words / word families browser
+app/repositories/study_repository.py       all SQL for study_group
+tools/import_toeic.py           load the TOEIC dataset into the database
 tests/                          pytest suite
 ```
 
@@ -144,7 +169,7 @@ tests/                          pytest suite
 
 - [x] **M1 – Window foundation:** frameless, translucent, always-on-top, no taskbar entry, no focus stealing, native drag, off-screen recovery, tray + context menu, single instance
 - [x] **M2 – Vocabulary display:** word + meaning, Segoe UI typography, wrap to 360px with elision after 2/3 lines, fade transition, size changes anchored to the nearest screen edge
-- [x] **M3 – Data management:** SQLite in %APPDATA% with schema versioning, repository + service, CRUD with validation, learned flag, topics, CSV import (header/no header, `,`/`;`/tab, error report), sample seed, *Import CSV…* menu
+- [x] **M3 – Data management:** SQLite in %APPDATA% with schema versioning, repository + service, CRUD with validation, learned flag, topics, CSV import (header/no header, `,`/`;`/tab, error report), *Import CSV…* menu
   - Many-to-many topics (`topic` + `vocabulary_topic`, schema v2 with automatic migration), ⚙ menu button on the widget, database in `data/` when running from source
 - [x] **M4 – Rotation engine:** RotationService (random, no repeats within the last 20 shown, learned words skipped, empty-state), persisted + pruned display history, QTimer interval with manual *Next word* restarting the countdown, *Mark as learned*
 - [x] **M5 – Settings & interaction:** SettingsService (validated JSON, atomic save, corrupt-file backup), settings dialog, interval + topic quick menus, remembered position, global hotkeys, click-through toggle, background opacity / font / colours, always-on-top toggle, word manager

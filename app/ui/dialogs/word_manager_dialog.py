@@ -120,6 +120,8 @@ class WordManagerDialog(QDialog):
         self.edit = QPushButton("Edit…")
         self.toggle_learned = QPushButton("Mark learned")
         self.delete = QPushButton("Delete")
+        self.reset_learned = QPushButton("Reset all learned…")
+        self.reset_learned.setToolTip("Mark every learned word as learning again, so it returns to rotation")
         close = QPushButton("Close")
 
         filters = QHBoxLayout()
@@ -129,6 +131,8 @@ class WordManagerDialog(QDialog):
         actions = QHBoxLayout()
         for button in (add, self.edit, self.toggle_learned, self.delete):
             actions.addWidget(button)
+        actions.addSpacing(16)
+        actions.addWidget(self.reset_learned)
         actions.addStretch()
         actions.addWidget(self.count)
         actions.addWidget(close)
@@ -146,6 +150,7 @@ class WordManagerDialog(QDialog):
         self.edit.clicked.connect(self._edit)
         self.toggle_learned.clicked.connect(self._toggle_learned)
         self.delete.clicked.connect(self._delete)
+        self.reset_learned.clicked.connect(self._reset_learned)
         close.clicked.connect(self.accept)
 
         self._reload_topics()
@@ -204,6 +209,7 @@ class WordManagerDialog(QDialog):
         for button in (self.edit, self.toggle_learned, self.delete):
             button.setEnabled(vocab is not None)
         self.toggle_learned.setText("Mark learning" if vocab and vocab.is_learned else "Mark learned")
+        self.reset_learned.setEnabled(self._service.learned_count() > 0)
 
     def _changed(self, select_id: int | None = None) -> None:
         self.modified = True
@@ -236,6 +242,20 @@ class WordManagerDialog(QDialog):
         except VocabularyError as exc:
             QMessageBox.warning(self, "Cannot update", str(exc))
         self._changed(vocab.id)
+
+    def _reset_learned(self) -> None:
+        count = self._service.learned_count()
+        if count == 0:
+            return
+        answer = QMessageBox.question(
+            self,
+            "Reset all learned",
+            f"Mark all {count} learned words as learning again?\nThey will return to the rotation.",
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self._service.reset_learned()
+        self._changed()
 
     def _delete(self) -> None:
         vocab = self._selected()

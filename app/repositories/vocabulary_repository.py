@@ -3,19 +3,21 @@
 import sqlite3
 from collections.abc import Iterable
 
+from app.core.constants import UNRANKED
 from app.models.vocabulary import Vocabulary
 
+_EXTRA = ("part_of_speech", "cefr", "example_vi", "kind", "relevance", "notes", "occurrences", "source")
 _SEP = "\x1f"  # ASCII unit separator: cannot appear in a typed topic name
 _SELECT = f"""
 SELECT v.id, v.word, v.meaning, v.pronunciation, v.example, v.is_learned,
+       {', '.join('v.' + c for c in _EXTRA)},
        group_concat(t.name, char(31)) AS topics
 FROM vocabulary v
 LEFT JOIN vocabulary_topic vt ON vt.vocabulary_id = v.id
 LEFT JOIN topic t ON t.id = vt.topic_id
 """
-_INSERT = (
-    "INSERT {verb} INTO vocabulary (word, meaning, pronunciation, example, is_learned) VALUES (?, ?, ?, ?, ?)"
-)
+_COLUMNS = ("word", "meaning", "pronunciation", "example", "is_learned", *_EXTRA)
+_INSERT = f"INSERT {{verb}} INTO vocabulary ({', '.join(_COLUMNS)}) VALUES ({', '.join('?' * len(_COLUMNS))})"
 
 
 def _from_row(row: sqlite3.Row) -> Vocabulary:
@@ -27,11 +29,12 @@ def _from_row(row: sqlite3.Row) -> Vocabulary:
         example=row["example"],
         topics=sorted(row["topics"].split(_SEP), key=str.casefold) if row["topics"] else [],
         is_learned=bool(row["is_learned"]),
+        **{c: row[c] for c in _EXTRA},
     )
 
 
-def _filters(topic: str | None, learned: bool | None) -> tuple[str, list]:
-    """WHERE clause over alias `v` for an optional topic and learned state."""
+def _filters(topic: str | None, learned: bool | None, cefr: str | None = None) -> tuple[str, list]:
+    """WHERE clause over alias `v` for an optional topic, learned state and CEFR level (or UNRANKED)."""
     clauses, params = [], []
     if topic is not None:
         clauses.append(
@@ -42,11 +45,16 @@ def _filters(topic: str | None, learned: bool | None) -> tuple[str, list]:
     if learned is not None:
         clauses.append("v.is_learned = ?")
         params.append(int(learned))
+    if cefr == UNRANKED:
+        clauses.append("v.cefr IS NULL")
+    elif cefr is not None:
+        clauses.append("v.cefr = ?")
+        params.append(cefr)
     return (f"WHERE {' AND '.join(clauses)}" if clauses else ""), params
 
 
 def _params(v: Vocabulary) -> tuple:
-    return (v.word, v.meaning, v.pronunciation, v.example, int(v.is_learned))
+    return (v.word, v.meaning, v.pronunciation, v.example, int(v.is_learned), *(getattr(v, c) for c in _EXTRA))
 
 
 class VocabularyRepository:
@@ -85,8 +93,8 @@ class VocabularyRepository:
         """Replace all fields, including the full topic list."""
         with self._conn:
             cur = self._conn.execute(
-                "UPDATE vocabulary SET word = ?, meaning = ?, pronunciation = ?, example = ?,"
-                " is_learned = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                f"UPDATE vocabulary SET {', '.join(c + ' = ?' for c in _COLUMNS)},"
+                " updated_at = CURRENT_TIMESTAMP WHERE id = ?",
                 (*_params(vocab), vocab.id),
             )
             if cur.rowcount:
@@ -101,6 +109,14 @@ class VocabularyRepository:
                 (int(learned), vocab_id),
             )
         return cur.rowcount > 0
+
+    def reset_learned(self) -> int:
+        """Mark every learned word as learning again. Returns how many changed."""
+        with self._conn:
+            cur = self._conn.execute(
+                "UPDATE vocabulary SET is_learned = 0, updated_at = CURRENT_TIMESTAMP WHERE is_learned = 1"
+            )
+        return cur.rowcount
 
     def delete(self, vocab_id: int) -> bool:
         with self._conn:
@@ -127,9 +143,9 @@ class VocabularyRepository:
         rows = self._conn.execute(f"{_SELECT} {where} GROUP BY v.id ORDER BY v.id", params)
         return [_from_row(r) for r in rows]
 
-    def ids(self, topic: str | None = None, learned: bool | None = None) -> list[int]:
+    def ids(self, topic: str | None = None, learned: bool | None = None, cefr: str | None = None) -> list[int]:
         """Just the ids — cheap enough to call on every rotation tick."""
-        where, params = _filters(topic, learned)
+        where, params = _filters(topic, learned, cefr)
         return [r[0] for r in self._conn.execute(f"SELECT v.id FROM vocabulary v {where} ORDER BY v.id", params)]
 
     def topics(self) -> list[str]:

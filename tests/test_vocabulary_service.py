@@ -1,7 +1,7 @@
+from dataclasses import replace
+
 import pytest
 
-from app.core.paths import resource_path
-from app.core.constants import SAMPLE_CSV
 from app.database.connection import SCHEMA_VERSION, connect
 from app.models.vocabulary import Vocabulary
 from app.repositories.vocabulary_repository import VocabularyRepository
@@ -160,11 +160,12 @@ def test_import_rejects_empty_file(service, tmp_path):
         service.import_csv(write_csv(tmp_path, "  \n"))
 
 
-def test_bundled_sample_csv_imports_cleanly(service):
-    result = service.import_csv(resource_path(SAMPLE_CSV))
-    assert result.errors == []
-    assert result.added == result.added + result.duplicates >= 40
-    assert all(v.topics for v in service.list_vocabulary())
+def test_rich_fields_round_trip(service):
+    v = service.add(Vocabulary("pick up", "đón; lấy", kind="phrasal_verb", cefr="A2", example_vi=" ", occurrences=3))
+    got = service.get(v.id)
+    assert (got.kind, got.cefr, got.example_vi, got.occurrences) == ("phrasal_verb", "A2", None, 3)
+    service.update(replace(got, cefr="B1", notes="pick it up"))
+    assert (service.get(v.id).cefr, service.get(v.id).notes) == ("B1", "pick it up")
 
 
 # --- topics (many-to-many) --------------------------------------------------

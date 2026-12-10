@@ -42,6 +42,13 @@ def normalize(vocab: Vocabulary) -> Vocabulary:
         meaning=meaning,
         pronunciation=clean(vocab.pronunciation),
         example=clean(vocab.example),
+        part_of_speech=clean(vocab.part_of_speech),
+        cefr=clean(vocab.cefr),
+        example_vi=clean(vocab.example_vi),
+        kind=clean(vocab.kind) or "word",
+        relevance=clean(vocab.relevance),
+        notes=clean(vocab.notes),
+        source=clean(vocab.source),
         topics=normalize_topics(vocab.topics),
     )
 
@@ -144,6 +151,13 @@ class VocabularyService:
     def set_learned(self, vocab_id: int, learned: bool = True) -> None:
         if not self._repo.set_learned(vocab_id, learned):
             raise VocabularyError(f"Entry {vocab_id} no longer exists.")
+
+    def learned_count(self) -> int:
+        return len(self._repo.ids(learned=True))
+
+    def reset_learned(self) -> int:
+        """Put every learned word back into rotation. Returns how many were reset."""
+        return self._repo.reset_learned()
 
     def import_csv(self, path: str | Path) -> ImportResult:
         # ponytail: parses the whole file in memory on the UI thread; fine for tens of thousands

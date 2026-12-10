@@ -205,6 +205,6 @@ def test_speaker_hover_highlights_and_shows_hand_cursor():
         )
 
     move(view.speaker_rect().center())
-    assert view._speaker_hover and view.cursor().shape() == Qt.CursorShape.PointingHandCursor
+    assert view._hover == "speaker" and view.cursor().shape() == Qt.CursorShape.PointingHandCursor
     move(QPointF(2, 2))
-    assert not view._speaker_hover and view.cursor().shape() == Qt.CursorShape.ArrowCursor
+    assert view._hover is None and view.cursor().shape() == Qt.CursorShape.ArrowCursor

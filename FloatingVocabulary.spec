@@ -2,11 +2,18 @@
 # One-folder build: starts faster than --onefile (no unpacking to a temp folder on every launch)
 # and triggers fewer antivirus false positives. PyInstaller cannot cross-compile: build the
 # Windows app on Windows and the macOS app on a Mac.
+import os
 import sys
+
+# The starter word list, built by build.bat / build.sh from the TOEIC pipeline. It is copied into
+# the user's data folder on first run; the user's own database is never overwritten by updates.
+STARTER = "build/release/vocabulary.db"
+if not os.path.isfile(STARTER):
+    raise SystemExit(f"{STARTER} is missing: run build.bat (or build.sh), which builds it first.")
 
 a = Analysis(
     ["main.py"],
-    datas=[("data/sample_vocabulary.csv", "data")],  # read-only seed; user data goes to the OS data folder
+    datas=[(STARTER, "data")],  # -> data/vocabulary.db inside the app (app.core.constants.STARTER_DB)
     excludes=["tkinter", "unittest", "pydoc", "pytest", "_pytest"],
 )
 

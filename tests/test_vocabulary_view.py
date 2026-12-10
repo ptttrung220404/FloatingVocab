@@ -60,3 +60,26 @@ def test_view_empty_state():
     view.set_vocabulary(None)
     assert view._word_lines == []
     assert view._meaning_lines == [EMPTY_TEXT]
+
+
+def test_confusion_icon_sits_after_word_and_before_speaker():
+    view = VocabularyView()
+    view.set_text_width(400)
+    view.set_speaker_visible(True)
+    view.set_confusion_lookup(lambda word: ["apartment"] if word == "appointment" else [])
+    view.set_vocabulary(Vocabulary("appointment", "cuộc hẹn"))  # no IPA: speaker shares the word line
+    assert wait_until(lambda: view._alpha == 1.0)
+    badge, speaker = view.confusion_rect(), view.speaker_rect()
+    assert badge is not None and speaker.left() > badge.right()
+    assert view._icon_at(badge.center()) == "confusion"
+    clicked = []
+    view.confusion_requested.connect(clicked.append)
+    from PySide6.QtCore import QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+    press = QMouseEvent(QMouseEvent.Type.MouseButtonPress, badge.center(), view.mapToGlobal(badge.center()),
+                        Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+    view.mousePressEvent(press)
+    assert clicked == ["appointment"]
+    view.set_vocabulary(Vocabulary("cat", "con mèo"))
+    assert wait_until(lambda: view.shown is not None and view.shown.word == "cat")
+    assert view.confusion_rect() is None

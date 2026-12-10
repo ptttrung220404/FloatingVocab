@@ -1,5 +1,7 @@
 """SQLite connection and schema. The schema lives here (not a .sql file) so packaging needs no data files."""
 
+import os
+import shutil
 import sqlite3
 from pathlib import Path
 
@@ -49,7 +51,41 @@ DROP INDEX idx_vocabulary_topic;
 ALTER TABLE vocabulary DROP COLUMN topic;
 """
 
-_MIGRATIONS = [_SCHEMA_V1, _SCHEMA_V2]  # index + 1 = schema version it produces
+# v3: richer entries (TOEIC dataset): part of speech, CEFR, example translation, phrase kind, etc.
+_SCHEMA_V3 = """
+ALTER TABLE vocabulary ADD COLUMN part_of_speech TEXT;
+ALTER TABLE vocabulary ADD COLUMN cefr           TEXT;
+ALTER TABLE vocabulary ADD COLUMN example_vi     TEXT;
+ALTER TABLE vocabulary ADD COLUMN kind           TEXT NOT NULL DEFAULT 'word';  -- word, phrasal_verb, collocation, idiom...
+ALTER TABLE vocabulary ADD COLUMN relevance      TEXT;  -- TOEIC relevance: High / Medium / Low
+ALTER TABLE vocabulary ADD COLUMN notes          TEXT;  -- usage context, word family, collocations, pattern
+ALTER TABLE vocabulary ADD COLUMN occurrences    INTEGER NOT NULL DEFAULT 0;  -- times seen in the source tests
+ALTER TABLE vocabulary ADD COLUMN source         TEXT;  -- where it was seen, e.g. "Reading 2022 · Test 3 · Part 7"
+"""
+
+# v4: study groups — words easily confused by sound or meaning, and word families (reference, read-only in the UI).
+_SCHEMA_V4 = """
+CREATE TABLE study_group (
+    id       INTEGER PRIMARY KEY,
+    kind     TEXT NOT NULL CHECK (kind IN ('sound', 'meaning', 'family')),
+    title    TEXT NOT NULL CHECK (trim(title) <> ''),  -- "appointment / apartment", or the family root
+    category TEXT,                                     -- e.g. "Near Homophones"
+    detail   TEXT NOT NULL,                            -- meanings, difference, examples, tip (plain text)
+    source   TEXT,
+    UNIQUE (kind, title COLLATE NOCASE)
+);
+CREATE INDEX idx_study_group_kind ON study_group (kind);
+"""
+
+# v5: structured fields for A/B flashcards.
+_SCHEMA_V5 = """
+ALTER TABLE study_group ADD COLUMN items      TEXT;  -- JSON [{"word", "ipa", "meaning"}], one per card column
+ALTER TABLE study_group ADD COLUMN difference TEXT;
+ALTER TABLE study_group ADD COLUMN example    TEXT;
+ALTER TABLE study_group ADD COLUMN tip        TEXT;
+"""
+
+_MIGRATIONS = [_SCHEMA_V1, _SCHEMA_V2, _SCHEMA_V3, _SCHEMA_V4, _SCHEMA_V5]  # index + 1 = schema version it produces
 SCHEMA_VERSION = len(_MIGRATIONS)
 
 
@@ -71,3 +107,19 @@ def connect(path: str | Path) -> tuple[sqlite3.Connection, bool]:
             conn.close()
             raise
     return conn, version == 0
+
+
+def install_starter(db_path: Path, starter: Path) -> bool:
+    """First run: give the user their own copy of the bundled word list.
+
+    Never overwrites an existing database (it holds the user's progress), so app updates
+    are safe. Copies to a temp file first: an interrupted copy never leaves a broken database.
+    Returns True if the starter was installed.
+    """
+    if db_path.exists() or not starter.is_file():
+        return False
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = db_path.with_name(db_path.name + ".tmp")
+    shutil.copyfile(starter, tmp)
+    os.replace(tmp, db_path)
+    return True

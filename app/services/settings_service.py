@@ -11,6 +11,7 @@ from PySide6.QtCore import QObject, Signal
 
 from app.core.constants import (
     BACKGROUND_OPACITY,
+    CEFR_LEVELS,
     FONT_FAMILY,
     HOTKEY_CLICK_THROUGH,
     HOTKEY_NEXT,
@@ -20,9 +21,10 @@ from app.core.constants import (
     INTERVAL_SECONDS,
     MEANING_COLOR,
     MEANING_POINT_SIZE,
-    WORD_COLOR,
+    UNRANKED,
     WIDGET_WIDTH,
     WIDGET_WIDTH_RANGE,
+    WORD_COLOR,
     WORD_POINT_SIZE,
 )
 
@@ -37,6 +39,7 @@ _COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
 class Settings:
     interval_seconds: int = INTERVAL_SECONDS
     topic: str | None = None  # None = all topics
+    cefr: str | None = None  # None = all levels; a CEFR_LEVELS value or UNRANKED
     background_opacity: int = BACKGROUND_OPACITY  # percent
     widget_width: int = WIDGET_WIDTH  # px; fixed, height follows the text
     font_family: str = FONT_FAMILY
@@ -75,6 +78,8 @@ def validate(raw: dict) -> Settings:
                 and all(isinstance(v, int) and not isinstance(v, bool) for v in value)
             )
             values[f.name] = tuple(value) if ok and value is not None else (None if ok else default)
+        elif f.name == "cefr":
+            values[f.name] = value if value in (*CEFR_LEVELS, UNRANKED) else None
         elif f.name == "topic":
             values[f.name] = value.strip() or None if isinstance(value, str) else None
         elif isinstance(default, bool):

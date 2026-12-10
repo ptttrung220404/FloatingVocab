@@ -15,23 +15,27 @@ from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QMessageBox, QSt
 from app.core.constants import (
     APP_ID,
     APP_NAME,
+    CEFR_LEVELS,
     EMPTY_TEXT,
     FADE_MS,
     HISTORY_KEEP,
     INTERVAL_PRESETS,
     RECENT_WINDOW,
-    SAMPLE_CSV,
+    STARTER_DB,
+    UNRANKED,
 )
 from app.core.paths import database_path, resource_path, settings_path
-from app.database.connection import connect
+from app.database.connection import connect, install_starter
 from app.platform.windows_hotkeys import GlobalHotkeys
 from app.repositories.history_repository import HistoryRepository
+from app.repositories.study_repository import StudyRepository
 from app.repositories.vocabulary_repository import VocabularyRepository
 from app.services.rotation_service import RotationService
 from app.services.settings_service import Settings, SettingsService
 from app.services.speech_service import SpeechService
 from app.services.vocabulary_service import VocabularyError, VocabularyService
 from app.ui.dialogs.settings_dialog import SettingsDialog
+from app.ui.dialogs.study_dialog import StudyDialog
 from app.ui.dialogs.word_manager_dialog import WordManagerDialog
 from app.ui.widgets.floating_widget import FloatingWidget
 
@@ -63,16 +67,6 @@ def _acquire_single_instance(message: bytes = _MSG_SHOW) -> QLocalServer | None:
     return server
 
 
-def _seed_if_new(service: VocabularyService) -> None:
-    sample = resource_path(SAMPLE_CSV)
-    try:
-        result = service.import_csv(sample)
-    except (OSError, VocabularyError):
-        log.exception("Could not seed the new database from %s", sample)
-        return
-    log.info("Seeded new database with %d sample words.", result.added)
-
-
 def _import_csv_interactively(service: VocabularyService) -> bool:
     """Ask for a CSV, import it, report the outcome. Returns True if anything was imported."""
     path, _ = QFileDialog.getOpenFileName(None, "Import vocabulary CSV", "", "CSV files (*.csv);;All files (*)")
@@ -98,8 +92,13 @@ def _interval_label(seconds: int) -> str:
     return f"{seconds // 60} min" if seconds >= 60 and seconds % 60 == 0 else f"{seconds} s"
 
 
-def _empty_text(topic: str | None) -> str:
-    return f"No words to learn in “{topic}”" if topic else EMPTY_TEXT
+def _empty_text(topic: str | None, cefr: str | None = None) -> str:
+    scope = " · ".join(x for x in (topic, _level_label(cefr) if cefr else None) if x)
+    return f"No words to learn in “{scope}”" if scope else EMPTY_TEXT
+
+
+def _level_label(cefr: str | None) -> str:
+    return {None: "All levels", UNRANKED: "Unranked"}.get(cefr, cefr)
 
 
 def run(argv: list[str]) -> int:
@@ -120,7 +119,12 @@ def run(argv: list[str]) -> int:
 
     db_path = database_path()
     try:
-        conn, is_new_db = connect(db_path)
+        if install_starter(db_path, resource_path(STARTER_DB)):
+            log.info("First run: installed the bundled word list into %s", db_path)
+    except OSError:
+        log.exception("Could not install the bundled word list; starting with an empty database")
+    try:
+        conn, _ = connect(db_path)
     except (sqlite3.DatabaseError, RuntimeError) as exc:
         log.exception("Cannot open %s", db_path)
         QMessageBox.critical(None, APP_NAME, f"Cannot open the vocabulary database:\n{db_path}\n\n{exc}")
@@ -129,14 +133,14 @@ def run(argv: list[str]) -> int:
     # --- services -----------------------------------------------------------
     vocabulary_repo = VocabularyRepository(conn)
     service = VocabularyService(vocabulary_repo)
-    if is_new_db:
-        _seed_if_new(service)
+    study_repo = StudyRepository(conn)
     settings_service = SettingsService(settings_path())
     s = settings_service.settings
     rotation = RotationService(
         vocabulary_repo, HistoryRepository(conn, keep=HISTORY_KEEP), s.interval_seconds * 1000, RECENT_WINDOW
     )
     rotation.set_topic(s.topic)
+    rotation.set_cefr(s.cefr)
     speech = SpeechService()
 
     def apply_speech(st: Settings) -> None:
@@ -155,7 +159,7 @@ def run(argv: list[str]) -> int:
 
     def apply_appearance(st: Settings) -> None:
         view.set_style(st.font_family, st.word_font_size, st.meaning_font_size, st.word_color, st.meaning_color)
-        view.set_empty_text(_empty_text(st.topic))
+        view.set_empty_text(_empty_text(st.topic, st.cefr))
         view.set_show_pronunciation(st.show_pronunciation)
         widget.set_background_opacity(st.background_opacity)
         widget.set_width(st.widget_width)
@@ -202,6 +206,9 @@ def run(argv: list[str]) -> int:
         dialog.exec()
         if dialog.modified:
             rotation.next()  # the shown word may have been edited, deleted or marked learned
+
+    def open_study(search: str = "") -> None:
+        StudyDialog(study_repo, search).exec()
 
     def open_settings() -> None:
         def preview(voice: str, rate: int) -> None:
@@ -252,12 +259,27 @@ def run(argv: list[str]) -> int:
 
     topic_menu.aboutToShow.connect(rebuild_topic_menu)
     rebuild_topic_menu()
+
+    level_menu = menu.addMenu("Level (CEFR)")
+    level_group = QActionGroup(level_menu)
+    for value in (None, *CEFR_LEVELS, UNRANKED):
+        if value in ("A1", UNRANKED):
+            level_menu.addSeparator()
+        action = level_menu.addAction(_level_label(value))
+        action.setCheckable(True)
+        action.setData(value)
+        level_group.addAction(action)
+        action.triggered.connect(lambda _=False, v=value: settings_service.update(cefr=v))
     menu.addSeparator()
 
     manage_action = menu.addAction("Manage words…", run_modal(manage_words))
+    study_action = menu.addAction("Confusing words…", run_modal(open_study))
+    view.set_confusion_lookup(study_repo.confused_with)
+    # the "!" next to a word opens the browser filtered to it (ignored while another dialog is open)
+    view.confusion_requested.connect(lambda word: study_action.isEnabled() and run_modal(lambda: open_study(word))())
     import_action = menu.addAction("Import CSV…", run_modal(import_csv))
     settings_action = menu.addAction("Settings…", run_modal(open_settings))
-    modal_actions += [manage_action, import_action, settings_action]
+    modal_actions += [manage_action, study_action, import_action, settings_action]
     menu.addSeparator()
 
     click_through_action = menu.addAction("Click-through")
@@ -269,6 +291,8 @@ def run(argv: list[str]) -> int:
     def sync_menu_checks(st: Settings) -> None:
         for action in interval_group.actions():
             action.setChecked(action.data() == st.interval_seconds)
+        for action in level_group.actions():
+            action.setChecked(action.data() == st.cefr)
         click_through_action.blockSignals(True)
         click_through_action.setChecked(st.click_through)
         click_through_action.blockSignals(False)
@@ -334,8 +358,9 @@ def run(argv: list[str]) -> int:
             old.hotkey_speak,
         ):
             register_hotkeys(new)
-        if new.topic != old.topic:
+        if (new.topic, new.cefr) != (old.topic, old.cefr):
             rotation.set_topic(new.topic)
+            rotation.set_cefr(new.cefr)
             rotation.next()
 
     settings_service.changed.connect(on_settings_changed)

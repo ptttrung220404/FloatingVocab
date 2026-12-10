@@ -90,3 +90,11 @@ def test_service_update_persists_and_emits(path):
 def test_service_update_validates(path):
     service = SettingsService(path)
     assert service.update(background_opacity=-5).background_opacity == 0
+
+
+def test_cefr_setting_accepts_levels_and_unranked_only():
+    from app.services.settings_service import validate
+
+    assert validate({"cefr": "B1"}).cefr == "B1"
+    assert validate({"cefr": "unranked"}).cefr == "unranked"
+    assert validate({"cefr": "Z9"}).cefr is None and validate({"cefr": 3}).cefr is None

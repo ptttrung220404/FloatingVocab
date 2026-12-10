@@ -4,6 +4,8 @@ Text is painted manually with an animated alpha instead of QGraphicsOpacityEffec
 which renders unreliably inside translucent top-level windows on Windows.
 """
 
+from collections.abc import Callable
+
 from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, QVariantAnimation, Signal
 from PySide6.QtGui import (
     QColor,
@@ -16,9 +18,10 @@ from PySide6.QtGui import (
     QPen,
     QTextLayout,
 )
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QToolTip, QWidget
 
 from app.core.constants import (
+    CONFUSION_COLOR,
     EMPTY_TEXT,
     FADE_MS,
     FONT_FAMILY,
@@ -91,8 +94,23 @@ def draw_speaker(painter: QPainter, rect: QRectF, color: QColor) -> None:
         painter.drawArc(QRectF(cx - r, cy - r, 2 * r, 2 * r), -45 * 16, 90 * 16)
 
 
+def draw_warning(painter: QPainter, rect: QRectF, color: QColor) -> None:
+    """Vector "!" badge: filled circle with the mark knocked out in dark."""
+    s, cx = rect.width(), rect.center().x()
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(color)
+    painter.drawEllipse(rect)
+    pen = QPen(QColor(0, 0, 0, round(210 * color.alphaF())), max(1.5, s * 0.14))
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    painter.setPen(pen)
+    painter.drawLine(QPointF(cx, rect.y() + 0.24 * s), QPointF(cx, rect.y() + 0.56 * s))
+    painter.drawPoint(QPointF(cx, rect.y() + 0.77 * s))
+
+
 class VocabularyView(QWidget):
     speak_requested = Signal()  # the speaker icon was clicked
+    confusion_requested = Signal(str)  # the "!" icon was clicked; carries the word
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -100,7 +118,9 @@ class VocabularyView(QWidget):
         self.setMouseTracking(True)  # hover feedback on the speaker icon
         self._text_width = MAX_TEXT_WIDTH
         self._speaker_visible = False
-        self._speaker_hover = False
+        self._hover: str | None = None  # "speaker" / "confusion" icon under the mouse
+        self._confusion_lookup: Callable[[str], list[str]] = lambda word: []
+        self._confusables: list[str] = []  # words the shown one is easily confused with
         self._word_font = QFont(FONT_FAMILY, WORD_POINT_SIZE, QFont.Weight.DemiBold)
         self._meaning_font = QFont(FONT_FAMILY, MEANING_POINT_SIZE)
         self._ipa_font = _ipa_font(FONT_FAMILY, MEANING_POINT_SIZE)
@@ -148,6 +168,11 @@ class VocabularyView(QWidget):
         self._text_width = max(80, width)
         self._relayout()
 
+    def set_confusion_lookup(self, lookup: Callable[[str], list[str]]) -> None:
+        """word -> words it is easily confused with; a non-empty result shows the "!" icon."""
+        self._confusion_lookup = lookup
+        self._relayout()
+
     def set_speaker_visible(self, visible: bool) -> None:
         self._speaker_visible = visible
         self._relayout()
@@ -185,6 +210,15 @@ class VocabularyView(QWidget):
     def _speaker_size(self) -> int:
         return round(QFontMetrics(self._ipa_font).height() * 0.85)
 
+    def confusion_rect(self) -> QRectF | None:
+        """The "!" icon, right after the last line of the word (always the first block)."""
+        if not self._confusables or self._shown is None or not self._word_lines:
+            return None
+        fm, size = QFontMetrics(self._word_font), self._speaker_size()
+        x = fm.horizontalAdvance(self._word_lines[-1]) + SPEAKER_GAP
+        y = (len(self._word_lines) - 1) * fm.lineSpacing() + (fm.height() - size) / 2
+        return QRectF(x, y, size, size)
+
     def speaker_rect(self) -> QRectF | None:
         """Where the speaker icon sits: after the IPA line, or after the word if there is no IPA."""
         if not self._speaker_visible or self._shown is None:
@@ -197,6 +231,8 @@ class VocabularyView(QWidget):
                 y += (len(lines) - 1) * fm.lineSpacing()  # last line of the host block
                 size = self._speaker_size()
                 x = fm.horizontalAdvance(lines[-1]) + SPEAKER_GAP
+                if name == "word" and (badge := self.confusion_rect()) is not None:
+                    x = badge.right() + SPEAKER_GAP  # sits after the "!" on the same line
                 return QRectF(x, y + (fm.height() - size) / 2, size, size)
             y += len(lines) * fm.lineSpacing() + LINE_GAP
         return None
@@ -223,33 +259,52 @@ class VocabularyView(QWidget):
             y += LINE_GAP
         if (rect := self.speaker_rect()) is not None:
             color = QColor(self._meaning_color)
-            color.setAlphaF((1.0 if self._speaker_hover else SPEAKER_ALPHA) * self._alpha)
+            color.setAlphaF((1.0 if self._hover == "speaker" else SPEAKER_ALPHA) * self._alpha)
             draw_speaker(painter, rect, color)
+        if (rect := self.confusion_rect()) is not None:
+            color = QColor(CONFUSION_COLOR)
+            color.setAlphaF((1.0 if self._hover == "confusion" else SPEAKER_ALPHA + 0.25) * self._alpha)
+            draw_warning(painter, rect, color)
 
-    # --- speaker clicks (everything else falls through to the window: drag) --
+    # --- icon clicks (everything else falls through to the window: drag) ------
 
-    def _on_speaker(self, pos: QPointF) -> bool:
-        rect = self.speaker_rect()
-        return rect is not None and self._alpha > 0.5 and rect.adjusted(-4, -4, 4, 4).contains(pos)
+    def _icon_at(self, pos: QPointF) -> str | None:
+        if self._alpha <= 0.5:
+            return None
+        for name, rect in (("speaker", self.speaker_rect()), ("confusion", self.confusion_rect())):
+            if rect is not None and rect.adjusted(-4, -4, 4, 4).contains(pos):
+                return name
+        return None
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
-        if event.button() == Qt.MouseButton.LeftButton and self._on_speaker(event.position()):
+        icon = self._icon_at(event.position()) if event.button() == Qt.MouseButton.LeftButton else None
+        if icon == "speaker":
             self.speak_requested.emit()
-            event.accept()
+        elif icon == "confusion":
+            self.confusion_requested.emit(self._shown.word)
         else:
             event.ignore()  # parent starts the window drag
+            return
+        event.accept()
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
-        self._set_speaker_hover(self._on_speaker(event.position()))
+        self._set_hover(self._icon_at(event.position()))
         event.ignore()
 
     def leaveEvent(self, event: QEvent) -> None:
-        self._set_speaker_hover(False)
+        self._set_hover(None)
         super().leaveEvent(event)
 
-    def _set_speaker_hover(self, hover: bool) -> None:
-        if hover != self._speaker_hover:
-            self._speaker_hover = hover
+    def event(self, event: QEvent) -> bool:
+        """Over the "!" the tooltip names the confusable words instead of the whole entry."""
+        if event.type() == QEvent.Type.ToolTip and self._icon_at(event.position()) == "confusion":
+            QToolTip.showText(event.globalPos(), "Dễ nhầm với: " + ", ".join(self._confusables), self)
+            return True
+        return super().event(event)
+
+    def _set_hover(self, hover: str | None) -> None:
+        if hover != self._hover:
+            self._hover = hover
             if hover:
                 self.setCursor(Qt.CursorShape.PointingHandCursor)
             else:
@@ -277,14 +332,18 @@ class VocabularyView(QWidget):
             self.setToolTip("")
             self.updateGeometry()
             return
-        # The line hosting the speaker icon wraps narrower so the icon always fits beside it.
-        reserve = self._speaker_size() + SPEAKER_GAP if self._speaker_visible else 0
+        # Lines hosting an icon wrap narrower so the icon always fits beside them.
+        self._confusables = self._confusion_lookup(vocab.word)
+        icon = self._speaker_size() + SPEAKER_GAP
+        reserve = icon if self._speaker_visible else 0
         if self._show_pronunciation and vocab.pronunciation:
             self._ipa_lines = wrap_text(vocab.pronunciation, self._ipa_font, width - reserve, 1)
-        word_width = width if self._ipa_lines else width - reserve
+        word_width = width - (icon if self._confusables else 0) - (0 if self._ipa_lines else reserve)
         self._word_lines = wrap_text(vocab.word, self._word_font, word_width, MAX_WORD_LINES)
         self._meaning_lines = wrap_text(vocab.meaning, self._meaning_font, width, MAX_MEANING_LINES)
-        tooltip = [vocab.word, vocab.pronunciation or "", vocab.meaning, vocab.example or ""]
+        tags = " · ".join(t for t in (vocab.part_of_speech, vocab.cefr) if t)
+        tooltip = [vocab.word + (f"  ({tags})" if tags else ""), vocab.pronunciation or "", vocab.meaning,
+                   vocab.example or "", vocab.example_vi or ""]
         self.setToolTip("\n".join(t for t in tooltip if t))  # full entry, also when text is elided
         self.updateGeometry()
 
