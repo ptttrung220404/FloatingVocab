@@ -34,6 +34,7 @@ from app.services.rotation_service import RotationService
 from app.services.settings_service import Settings, SettingsService
 from app.services.speech_service import SpeechService
 from app.services.vocabulary_service import VocabularyError, VocabularyService
+from app.services.word_list_service import update_from_starter
 from app.ui.dialogs.settings_dialog import SettingsDialog
 from app.ui.dialogs.study_dialog import StudyDialog
 from app.ui.dialogs.word_manager_dialog import WordManagerDialog
@@ -129,6 +130,11 @@ def run(argv: list[str]) -> int:
         log.exception("Cannot open %s", db_path)
         QMessageBox.critical(None, APP_NAME, f"Cannot open the vocabulary database:\n{db_path}\n\n{exc}")
         return 1
+    try:  # a newer release brings a newer word list: merge it, keeping the user's progress
+        word_list_update = update_from_starter(conn, resource_path(STARTER_DB), db_path.with_name(db_path.name + ".bak"))
+    except (sqlite3.Error, OSError):
+        log.exception("Word list update failed; continuing with the current words")
+        word_list_update = None
 
     # --- services -----------------------------------------------------------
     vocabulary_repo = VocabularyRepository(conn)
@@ -308,6 +314,8 @@ def run(argv: list[str]) -> int:
     tray.setContextMenu(menu)
     if QSystemTrayIcon.isSystemTrayAvailable():
         tray.show()
+        if word_list_update and word_list_update.changed:
+            tray.showMessage(APP_NAME, word_list_update.summary())
     else:
         log.warning("System tray unavailable; use the widget's right-click menu to quit.")
 

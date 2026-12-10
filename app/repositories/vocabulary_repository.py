@@ -6,7 +6,7 @@ from collections.abc import Iterable
 from app.core.constants import UNRANKED
 from app.models.vocabulary import Vocabulary
 
-_EXTRA = ("part_of_speech", "cefr", "example_vi", "kind", "relevance", "notes", "occurrences", "source")
+_EXTRA = ("part_of_speech", "cefr", "example_vi", "kind", "relevance", "notes", "occurrences", "source", "uid")
 _SEP = "\x1f"  # ASCII unit separator: cannot appear in a typed topic name
 _SELECT = f"""
 SELECT v.id, v.word, v.meaning, v.pronunciation, v.example, v.is_learned,
@@ -121,6 +121,61 @@ class VocabularyRepository:
     def delete(self, vocab_id: int) -> bool:
         with self._conn:
             return self._conn.execute("DELETE FROM vocabulary WHERE id = ?", (vocab_id,)).rowcount > 0
+
+    def merge_word_list(self, entries: Iterable[Vocabulary]) -> tuple[int, int, int, int]:
+        """Bring the word list up to date with a newer release, in one transaction.
+
+        Entries are matched by `uid`; words from an install that predates uids are matched once by
+        word + meaning and adopt the uid. Matched words get the new content (and topics) but keep
+        their id, learned mark and display history. Unmatched entries are added; list words (uid set)
+        missing from `entries` are deleted; words the user added (uid NULL) are never touched.
+        Returns (added, updated, removed, skipped) — skipped = would duplicate another word.
+        """
+        content = [c for c in _COLUMNS if c != "is_learned"]  # learning progress is never overwritten
+        changed = " OR ".join(f"{c} IS NOT ?" for c in content)
+        added = updated = skipped = 0
+        with self._conn:
+            by_uid = dict(self._conn.execute("SELECT uid, id FROM vocabulary WHERE uid IS NOT NULL"))
+            by_key = {
+                (word.lower(), meaning): vid  # .lower() ~ SQLite NOCASE for English words
+                for vid, word, meaning in self._conn.execute(
+                    "SELECT id, word, meaning FROM vocabulary WHERE uid IS NULL"
+                )
+            }
+            seen: set[str] = set()
+            for vocab in entries:
+                seen.add(vocab.uid)
+                values = [getattr(vocab, c) for c in content]
+                vocab_id = by_uid.get(vocab.uid)
+                if vocab_id is None and (vocab_id := by_key.pop((vocab.word.lower(), vocab.meaning), None)):
+                    # adopting a uid is bookkeeping, not a content change: don't count it as "updated"
+                    self._conn.execute("UPDATE vocabulary SET uid = ? WHERE id = ?", (vocab.uid, vocab_id))
+                try:
+                    if vocab_id is None:
+                        vocab_id = self._conn.execute(_INSERT.format(verb=""), _params(vocab)).lastrowid
+                        self._link_topics(vocab_id, vocab.topics)
+                        added += 1
+                        continue
+                    cur = self._conn.execute(
+                        f"UPDATE vocabulary SET {', '.join(c + ' = ?' for c in content)},"
+                        f" updated_at = CURRENT_TIMESTAMP WHERE id = ? AND ({changed})",
+                        (*values, vocab_id, *values),
+                    )
+                except sqlite3.IntegrityError:  # same word + meaning as another entry
+                    skipped += 1
+                    continue
+                current = {r[0] for r in self._conn.execute(
+                    "SELECT t.name FROM vocabulary_topic vt JOIN topic t ON t.id = vt.topic_id"
+                    " WHERE vt.vocabulary_id = ?", (vocab_id,))}
+                topics_changed = {t.casefold() for t in current} != {t.casefold() for t in vocab.topics}
+                if topics_changed:
+                    self._conn.execute("DELETE FROM vocabulary_topic WHERE vocabulary_id = ?", (vocab_id,))
+                    self._link_topics(vocab_id, vocab.topics)
+                updated += bool(cur.rowcount or topics_changed)
+            gone = [vid for uid, vid in by_uid.items() if uid not in seen]
+            self._conn.executemany("DELETE FROM vocabulary WHERE id = ?", ((vid,) for vid in gone))
+            self._conn.execute("DELETE FROM topic WHERE id NOT IN (SELECT topic_id FROM vocabulary_topic)")
+        return added, updated, len(gone), skipped
 
     def _link_topics(self, vocab_id: int, topics: Iterable[str]) -> None:
         """Create missing topics and map them to the word. Caller owns the transaction."""

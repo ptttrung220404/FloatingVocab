@@ -9,6 +9,7 @@ Existing words, topics, display history and study groups are deleted first.
 """
 
 import glob
+from datetime import datetime
 import json
 import re
 import sys
@@ -16,11 +17,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.core.paths import database_path  # noqa: E402
-from app.database.connection import connect  # noqa: E402
+from app.database.connection import connect, set_meta  # noqa: E402
 from app.models.vocabulary import Vocabulary  # noqa: E402
 from app.repositories.study_repository import StudyGroup, StudyRepository  # noqa: E402
 from app.repositories.vocabulary_repository import VocabularyRepository  # noqa: E402
 from app.services.vocabulary_service import VocabularyError, normalize  # noqa: E402
+from app.services.word_list_service import VERSION_KEY  # noqa: E402
 
 CEFR = {"A1", "A2", "B1", "B2", "C1", "C2"}
 
@@ -59,6 +61,7 @@ def build(out: Path) -> list[Vocabulary]:
         notes = [r.get("ctx_vi"), r.get("family") and f"Family: {r['family']}",
                  r.get("coll") and f"Collocations: {r['coll']}"]
         items.append(Vocabulary(
+            uid=f"w:{r['w']}:{r.get('sn', 1)}",  # stable across releases: lemma + sense number
             word=(r.get("hw") or r["w"]).strip(), meaning=r.get("vi", ""), pronunciation=r.get("ipa"),
             example=r.get("ex"), example_vi=r.get("ex_vi"), part_of_speech=r.get("pos"),
             cefr=cefr if cefr in CEFR else None, kind="word", relevance=r.get("rel"),
@@ -71,7 +74,8 @@ def build(out: Path) -> list[Vocabulary]:
             r = low_full[r["k"]]
         if not st or r.get("bad"):
             continue
-        common = dict(word=r.get("phrase") or st["phrase"], kind=r.get("type") or st["type"],
+        common = dict(uid=f"p:{r['k']}",  # stable across releases: the phrase key (same in P and L records)
+                      word=r.get("phrase") or st["phrase"], kind=r.get("type") or st["type"],
                       relevance=r.get("rel") or "Low", occurrences=st["count"], source=sources(st))
         if r.get("vi"):  # fully enriched: High/Medium, or Low from the L pass
             notes = [r.get("pattern") and f"Pattern: {r['pattern']}", r.get("note")]
@@ -151,6 +155,9 @@ def main() -> None:
         conn.execute("DELETE FROM topic")
         added = VocabularyRepository(conn).add_many(valid)  # same transaction as the deletes
     groups = StudyRepository(conn).replace_all(build_groups(out))
+    version = datetime.now().isoformat(timespec="seconds")
+    set_meta(conn, VERSION_KEY, version)  # installed apps merge this list when it is newer than theirs
+    print(f"{db}: word list version {version}")
     print(f"{db}: {added} entries added, {len(valid) - added} duplicates merged, {skipped} skipped (no meaning)")
     print(f"{groups} study groups (confusing words, word families)")
     conn.close()

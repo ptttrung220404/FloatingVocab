@@ -17,4 +17,5 @@ class Vocabulary:
     notes: str | None = None
     occurrences: int = 0
     source: str | None = None
+    uid: str | None = None  # stable key from the word-list pipeline; None = added by the user
     id: int | None = None

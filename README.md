@@ -53,6 +53,7 @@ pytest              # automated tests
 
 ## Build and release
 
+One-time on the build PC: `winget install JRSoftware.InnoSetup` (installer compiler; your friend doesn't need it).
 Close the app first (Windows locks the files of a running `dist\FloatingVocabulary\`), then:
 
 ```bat
@@ -60,21 +61,40 @@ build.bat
 ```
 
 1. Runs the test suite.
-2. Builds the **starter word list** `build\release\vocabulary.db` with `tools\import_toeic.py` from the TOEIC
-   pipeline (`D:\Document\TOEIC\_output`, or set `TOEIC_OUTPUT`). It is a fresh database: words, topics and
-   study groups only — no history, no learned marks, nothing from your own `data\dictionary.db`.
+2. Builds the **word list** `build\release\vocabulary.db` with `tools\import_toeic.py` from the TOEIC pipeline
+   (`D:\Document\TOEIC\_output`, or set `TOEIC_OUTPUT`): words, topics and study groups only — no history, no
+   learned marks. Every entry gets a stable `uid` from the pipeline keys and the list gets a version (build time).
    If the pipeline folder is missing, an existing `vocabulary.db` is reused; with neither, the build stops.
-3. Runs PyInstaller (`FloatingVocabulary.spec`, which bundles the word list) → `dist\FloatingVocabulary\` (~80 MB).
-4. Zips it → **`dist\FloatingVocabulary-windows.zip`** (~32 MB) — the file to send.
+3. PyInstaller (`FloatingVocabulary.spec`, which bundles the word list) → `dist\FloatingVocabulary\`.
+4. **`dist\FloatingVocabulary-Setup.exe`** (~24 MB, `installer.iss`) — the file to send — and
+   `dist\FloatingVocabulary-windows.zip` (~32 MB) as a no-install alternative.
 
-**Sharing with a friend:** upload the zip, e.g. as a GitHub Release (*Releases → Draft a new release*, attach the zip;
-don't commit it — `build/` and `dist/` are git-ignored). Your friend unzips it anywhere and runs
-`FloatingVocabulary.exe`; no Python needed. Windows SmartScreen may warn once (unsigned): *More info → Run anyway*.
+**Sharing:** attach `FloatingVocabulary-Setup.exe` to a GitHub Release (*Releases → Draft a new release*; don't commit
+it — `build/` and `dist/` are git-ignored), or send it directly. Windows SmartScreen may warn once because it is
+unsigned: *More info → Run anyway*.
 
-**First run** copies the bundled word list to `%APPDATA%\FloatingVocabulary\dictionary.db`. That copy is the
-friend's own: later releases never overwrite it, so their learned words and history survive updates (new words in
-a later release don't reach an existing install yet — that needs the word-pack merge). To start over with the
-newest list, exit the app and delete that file.
+**The installer** needs no admin rights and no Python (the app carries its own runtime). It installs to
+`%LOCALAPPDATA%\Programs\Floating Vocabulary`, adds a Start-menu shortcut, optionally a desktop shortcut and
+*Start with Windows*, closes a running copy before upgrading, and uninstalls from *Settings → Apps*.
+Uninstalling keeps the user's words and progress in `%APPDATA%\FloatingVocabulary\`.
+
+### Releasing new words
+
+Update the TOEIC pipeline, run `build.bat`, send the new `Setup.exe`. Your friend runs it over the old install; on the
+next start the app sees the newer word list and **merges** it into their database:
+
+| In the new list | In your friend's database |
+|---|---|
+| new entry | added |
+| changed entry (meaning, IPA, example, topics…) | updated in place — **learned mark and history kept** |
+| entry you removed | removed (with its history) |
+| — | words your friend added themselves are never touched |
+| study groups | replaced |
+
+A backup `dictionary.db.bak` is written first; a tray message reports “Word list updated: N new, N updated,
+N removed.” Entries are matched by `uid` (`w:<lemma>:<sense>` / `p:<phrase key>`), so keep those keys stable in the
+pipeline. Installs from before uids (the first zip release) are matched once by word + meaning; an entry whose
+meaning also changed in that same release is added as a new word next to the old one.
 
 - `FloatingVocabulary.exe --quit` asks a running copy to exit cleanly.
 - `run.bat` (from source) keeps using `data\dictionary.db`, separate from the packaged app.

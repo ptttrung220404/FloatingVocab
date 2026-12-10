@@ -85,7 +85,18 @@ ALTER TABLE study_group ADD COLUMN example    TEXT;
 ALTER TABLE study_group ADD COLUMN tip        TEXT;
 """
 
-_MIGRATIONS = [_SCHEMA_V1, _SCHEMA_V2, _SCHEMA_V3, _SCHEMA_V4, _SCHEMA_V5]  # index + 1 = schema version it produces
+# v6: word-list updates. `uid` is the pipeline's stable key (NULL = a word the user added), so a
+# newer word list can update, add and remove entries without touching learned marks or history.
+_SCHEMA_V6 = """
+ALTER TABLE vocabulary ADD COLUMN uid TEXT;
+CREATE UNIQUE INDEX idx_vocabulary_uid ON vocabulary (uid) WHERE uid IS NOT NULL;
+CREATE TABLE app_meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+"""
+
+_MIGRATIONS = [_SCHEMA_V1, _SCHEMA_V2, _SCHEMA_V3, _SCHEMA_V4, _SCHEMA_V5, _SCHEMA_V6]  # index + 1 = schema version it produces
 SCHEMA_VERSION = len(_MIGRATIONS)
 
 
@@ -107,6 +118,16 @@ def connect(path: str | Path) -> tuple[sqlite3.Connection, bool]:
             conn.close()
             raise
     return conn, version == 0
+
+
+def get_meta(conn: sqlite3.Connection, key: str) -> str | None:
+    row = conn.execute("SELECT value FROM app_meta WHERE key = ?", (key,)).fetchone()
+    return row[0] if row else None
+
+
+def set_meta(conn: sqlite3.Connection, key: str, value: str) -> None:
+    with conn:
+        conn.execute("INSERT OR REPLACE INTO app_meta (key, value) VALUES (?, ?)", (key, value))
 
 
 def install_starter(db_path: Path, starter: Path) -> bool:
