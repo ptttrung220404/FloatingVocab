@@ -209,7 +209,9 @@ def run(argv: list[str]) -> int:
             speech.set_rate(rate / 10)
             speech.speak(_VOICE_SAMPLE)
 
-        dialog = SettingsDialog(settings_service.settings, service.topics(), speech.voice_names(), preview)
+        dialog = SettingsDialog(
+            settings_service.settings, service.topics(), speech.voice_names(), preview, hotkeys.supported
+        )
         accepted = dialog.exec()
         apply_speech(settings_service.settings)  # undo any voice preview
         if accepted:
@@ -297,6 +299,8 @@ def run(argv: list[str]) -> int:
             widget.ensure_reachable()
 
     def register_hotkeys(st: Settings) -> None:
+        if not hotkeys.supported:
+            return  # e.g. macOS: no global hotkeys yet; the menu offers every action
         hotkeys.unregister_all()
         problems = [
             problem

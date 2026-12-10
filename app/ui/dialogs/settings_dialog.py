@@ -1,5 +1,6 @@
 """Settings dialog: edits a copy of Settings; the caller applies the result on OK."""
 
+import sys
 from collections.abc import Callable
 from dataclasses import replace
 
@@ -28,7 +29,12 @@ from app.core.constants import INTERVAL_RANGE, WIDGET_WIDTH_RANGE
 from app.services.settings_service import FONT_SIZE_RANGE, SPEECH_RATE_RANGE, Settings
 
 ALL_TOPICS = "All topics"
-DEFAULT_VOICE = "Windows default"
+DEFAULT_VOICE = "System default"
+_SPEECH_SETTINGS = (
+    "System Settings → Accessibility → Spoken Content"
+    if sys.platform == "darwin"
+    else "Windows Settings → Time & language → Speech"
+)
 
 
 class _ColorButton(QPushButton):
@@ -67,10 +73,12 @@ class SettingsDialog(QDialog):
         topics: list[str],
         voices: list[str] | None = None,
         preview_voice: Callable[[str, int], None] | None = None,
+        hotkeys_supported: bool = True,
         parent: QWidget | None = None,
     ) -> None:
         """voices: installed English voices (empty = speech unavailable);
-        preview_voice(voice, rate) speaks a sample for the Test button."""
+        preview_voice(voice, rate) speaks a sample for the Test button;
+        hotkeys_supported: False where global hotkeys are not implemented (e.g. macOS)."""
         super().__init__(parent)
         self.setWindowTitle("Settings")
         self._original = settings
@@ -122,7 +130,7 @@ class SettingsDialog(QDialog):
         if not voices:
             for w in (self.voice, self.speech_rate, test, self.speak_automatically):
                 w.setEnabled(False)
-            note = QLabel("No English voice found. Add one in Windows Settings → Time & language → Speech.")
+            note = QLabel(f"No English voice found. Add one in {_SPEECH_SETTINGS}.")
             note.setWordWrap(True)
             speech_rows.append(("", note))
 
@@ -135,6 +143,19 @@ class SettingsDialog(QDialog):
         self.hotkey_click_through = _HotkeyEdit(settings.hotkey_click_through)
         self.hotkey_show_hide = _HotkeyEdit(settings.hotkey_show_hide)
         self.hotkey_speak = _HotkeyEdit(settings.hotkey_speak)
+        hotkey_edits = (self.hotkey_next, self.hotkey_click_through, self.hotkey_show_hide, self.hotkey_speak)
+        hotkey_rows: list[tuple[str, object]] = [
+            ("Next word", self.hotkey_next),
+            ("Toggle click-through", self.hotkey_click_through),
+            ("Show / hide widget", self.hotkey_show_hide),
+            ("Speak word", self.hotkey_speak),
+        ]
+        if not hotkeys_supported:
+            for edit in hotkey_edits:
+                edit.setEnabled(False)  # values are kept, so settings stay portable between PCs
+            note = QLabel("Global hotkeys are only available on Windows for now; use the ⚙ menu.")
+            note.setWordWrap(True)
+            hotkey_rows.append(("", note))
 
         def group(title: str, rows: list[tuple[str, object]]) -> QGroupBox:
             box = QGroupBox(title)
@@ -173,17 +194,7 @@ class SettingsDialog(QDialog):
         )
         layout.addWidget(group("Speech", speech_rows))
         layout.addWidget(group("Behaviour", [("", self.always_on_top), ("", self.click_through)]))
-        layout.addWidget(
-            group(
-                "Global hotkeys",
-                [
-                    ("Next word", self.hotkey_next),
-                    ("Toggle click-through", self.hotkey_click_through),
-                    ("Show / hide widget", self.hotkey_show_hide),
-                    ("Speak word", self.hotkey_speak),
-                ],
-            )
-        )
+        layout.addWidget(group("Global hotkeys", hotkey_rows))
         layout.addWidget(buttons)
         self._load(settings)
 

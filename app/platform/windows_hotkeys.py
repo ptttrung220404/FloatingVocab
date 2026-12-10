@@ -3,13 +3,18 @@
 Qt shortcuts only fire while the app has keyboard focus, and the widget never takes focus,
 so global hotkeys need the native API. Hotkeys are registered to the thread (hwnd=NULL),
 so they survive the widget's native window being re-created when its flags change.
+
+On other platforms the class loads but reports `supported = False`; nothing Windows-only
+is imported there (ctypes.wintypes can fail to import outside Windows).
 """
 
 import ctypes
 import logging
 import sys
 from collections.abc import Callable
-from ctypes import wintypes
+
+if sys.platform == "win32":
+    from ctypes import wintypes
 
 from PySide6.QtCore import QAbstractNativeEventFilter, QByteArray, QCoreApplication, Qt
 from PySide6.QtGui import QKeySequence
@@ -75,10 +80,14 @@ class GlobalHotkeys(QAbstractNativeEventFilter):
         self._callbacks: dict[int, Callable[[], None]] = {}
         self._next_id = 1
         self._user32 = ctypes.WinDLL("user32", use_last_error=True) if sys.platform == "win32" else None
-        if self._user32:
+        if self._user32 is not None:
             self._user32.RegisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int, wintypes.UINT, wintypes.UINT]
             self._user32.UnregisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int]
             QCoreApplication.instance().installNativeEventFilter(self)
+
+    @property
+    def supported(self) -> bool:
+        return self._user32 is not None
 
     def register(self, text: str, callback: Callable[[], None]) -> str | None:
         """Register a hotkey. Returns None on success, else a user-facing reason."""

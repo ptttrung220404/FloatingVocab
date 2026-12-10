@@ -1,33 +1,34 @@
-# PyInstaller build definition. Run build.bat (tests first, then this).
-# One-folder build: starts faster than --onefile (no unpacking to %TEMP% on every launch)
-# and triggers fewer antivirus false positives.
+# PyInstaller build definition. Run build.bat (Windows) or ./build.sh (macOS): tests first, then this.
+# One-folder build: starts faster than --onefile (no unpacking to a temp folder on every launch)
+# and triggers fewer antivirus false positives. PyInstaller cannot cross-compile: build the
+# Windows app on Windows and the macOS app on a Mac.
+import sys
 
 a = Analysis(
     ["main.py"],
-    datas=[("data/sample_vocabulary.csv", "data")],  # read-only seed; user data goes to %APPDATA%
+    datas=[("data/sample_vocabulary.csv", "data")],  # read-only seed; user data goes to the OS data folder
     excludes=["tkinter", "unittest", "pydoc", "pytest", "_pytest"],
 )
 
-
-_UNNEEDED = (
-    # Software OpenGL fallback (~20 MB): the widget paints with the raster engine.
-    "opengl32sw.dll",
-    # Qt's own UI translations (~7 MB): this app's UI is English.
-    "PySide6/translations/",
-    # Pulled in by PySide6-Addons but unused: the on-screen virtual keyboard plugin and the
-    # Qt Quick/QML/OpenGL stack it needs (~14 MB) ...
-    "qtvirtualkeyboardplugin.dll", "Qt6VirtualKeyboard.dll", "Qt6Quick.dll", "Qt6Qml", "Qt6OpenGL.dll",
-    # ... and the FFmpeg media backend (~19 MB, video/audio-file codecs). Speech only needs
-    # Qt Multimedia's audio output, which the Windows media plugin provides.
-    "ffmpegmediaplugin.dll", "avcodec-", "avformat-", "avutil-", "swresample-", "swscale-",
-    "Qt6MultimediaWidgets.dll",
-    "qtexttospeech_mock.dll",  # silent engine for tests only
-)
+# Parts of PySide6 the app never uses. Qt loads these on demand, so dropping them is safe everywhere.
+_UNNEEDED = [
+    "opengl32sw",  # software OpenGL fallback (~20 MB); the widget paints with the raster engine
+    "translations/",  # Qt's own UI translations (~7 MB); this app's UI is English
+    "qtvirtualkeyboardplugin",  # on-screen keyboard input plugin (from PySide6-Addons)
+    # FFmpeg media backend (~19 MB, video/audio-file codecs); speech only needs Qt Multimedia's
+    # audio output, which the platform media plugin provides.
+    "ffmpegmediaplugin", "avcodec", "avformat", "avutil", "swresample", "swscale",
+    "qtexttospeech_mock",  # silent speech engine for tests only
+]
+if sys.platform == "win32":
+    # Libraries only the virtual keyboard needed. Verified on Windows (a trimmed build still
+    # speaks); macOS keeps its Qt frameworks because that build can only be checked on a Mac.
+    _UNNEEDED += ["Qt6VirtualKeyboard.dll", "Qt6Quick.dll", "Qt6Qml", "Qt6OpenGL.dll", "Qt6MultimediaWidgets.dll"]
 
 
 def _needed(entry) -> bool:
     name = entry[0].replace("\\", "/")
-    return not any(part in name for part in _UNNEEDED)
+    return not ("PySide6" in name and any(part in name for part in _UNNEEDED))
 
 
 a.binaries = [b for b in a.binaries if _needed(b)]
@@ -39,7 +40,20 @@ exe = EXE(
     [],
     exclude_binaries=True,
     name="FloatingVocabulary",
-    console=False,  # windowed: errors go to %APPDATA%\FloatingVocabulary\app.log
+    console=False,  # windowed: errors go to app.log in the user data folder
     upx=False,  # UPX-packed Qt DLLs are a common antivirus trigger
 )
 coll = COLLECT(exe, a.binaries, a.datas, name="FloatingVocabulary", upx=False)
+
+if sys.platform == "darwin":
+    app = BUNDLE(
+        coll,
+        name="FloatingVocabulary.app",
+        bundle_identifier="app.floatingvocabulary",
+        info_plist={
+            "CFBundleDisplayName": "Floating Vocabulary",
+            "CFBundleShortVersionString": "1.0.0",
+            "LSUIElement": True,  # menu-bar app: no Dock icon, like the Windows tray app
+            "NSHighResolutionCapable": True,
+        },
+    )

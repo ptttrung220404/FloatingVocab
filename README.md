@@ -64,6 +64,25 @@ Runs the test suite, then PyInstaller (`FloatingVocabulary.spec`) and produces
 - The packaged app keeps its data in `%APPDATA%\FloatingVocabulary\`, separate from `data\` used by `run.bat`.
   To take your words along, exit the app and copy `data\dictionary.db` (and optionally `settings.json`) there.
 
+## macOS
+
+The app runs on macOS from source; the same code is used, with these differences:
+
+```sh
+./run.sh      # first run creates .venv (needs Python 3.12+) and installs requirements
+./build.sh    # tests, then dist/FloatingVocabulary.app (build on a Mac; PyInstaller can't cross-compile)
+```
+
+- Data (packaged app): `~/Library/Application Support/FloatingVocabulary/`; from source it is `data/` as on Windows.
+- The ⚙ menu also appears under the menu-bar icon. The packaged `.app` has no Dock icon (`LSUIElement`);
+  when started with `./run.sh` a Python icon shows in the Dock.
+- **Global hotkeys are Windows-only for now** — use the ⚙ / menu-bar menu (the hotkey fields in Settings are disabled).
+- Speech uses the macOS voices (System Settings → Accessibility → Spoken Content).
+- Default font is Helvetica Neue (Vietnamese-capable); change it in Settings.
+- The `.app` is unsigned: the first time, right-click it → *Open* (Gatekeeper). Signing/notarisation needs an Apple Developer account.
+- Not yet verified on a real Mac — please check: the widget stays visible after clicking another app,
+  dragging, click-through, speech, and restart persistence.
+
 ## Your data
 
 `dictionary.db` (SQLite) and `settings.json` live in:
@@ -99,7 +118,8 @@ commute,đi lại hằng ngày,/kəˈmjuːt/,My commute takes an hour.,Work|Dail
 ```
 main.py                         entry point, file logging, uncaught-exception logging
 FloatingVocabulary.spec         PyInstaller build definition (used by build.bat)
-build.bat / run.bat             build the .exe / run from source without a console
+build.bat / run.bat             Windows: build the .exe / run from source without a console
+build.sh / run.sh               macOS: build the .app / run from source
 app/core/application.py         composition root, tray, lifecycle, single instance
 app/core/constants.py           defaults
 app/ui/widgets/floating_widget.py  frameless translucent always-on-top window
@@ -113,7 +133,7 @@ app/services/rotation_service.py           next-word selection + QTimer, emits v
 app/repositories/history_repository.py     display history (record, recent, prune)
 app/services/settings_service.py           Settings dataclass, validated JSON load / atomic save
 app/services/speech_service.py             text-to-speech with installed Windows voices (QtTextToSpeech)
-app/platform/windows_hotkeys.py            global hotkeys (Win32 RegisterHotKey) — only Windows-specific code
+app/platform/windows_hotkeys.py            global hotkeys (Win32 RegisterHotKey); reports unsupported elsewhere
 app/ui/dialogs/settings_dialog.py          Settings dialog
 app/ui/dialogs/word_manager_dialog.py      word manager + add/edit form
 data/sample_vocabulary.csv      seed data for a new database
@@ -132,7 +152,7 @@ tests/                          pytest suite
 
 ## Verification
 
-Automated: `pytest` (100 tests — services, repositories, migrations, CSV import, rotation incl. timer,
+Automated: `pytest` (107 tests — services, repositories, migrations, CSV import, rotation incl. timer,
 settings validation, hotkey parsing, dialogs, view wrapping/fade, window geometry).
 
 Measured on the packaged exe (Windows 11, 5 s rotation, 2-minute soak): startup to running < 0.5 s,

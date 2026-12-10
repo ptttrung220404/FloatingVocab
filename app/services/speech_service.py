@@ -1,6 +1,7 @@
-"""Speaks words aloud with the voices installed in Windows (offline, non-blocking).
+"""Speaks words aloud with the voices installed in the OS (offline, non-blocking).
 
-QTextToSpeech uses the WinRT/SAPI engines, so no audio files or internet are needed.
+QTextToSpeech uses WinRT/SAPI on Windows and AVSpeechSynthesizer on macOS, so no audio
+files or internet are needed.
 If the module or an English voice is missing, the app keeps working without speech.
 """
 
@@ -31,7 +32,7 @@ class SpeechService(QObject):
             return
         tts.setLocale(QLocale(SPEECH_LANGUAGE))
         if not self._english_voices(tts):
-            log.warning("Speech unavailable: no English voice installed (Settings → Time & language → Speech).")
+            log.warning("Speech unavailable: no English voice installed in the system speech settings.")
             return
         tts.errorOccurred.connect(lambda reason, message: log.warning("Speech error (%s): %s", reason, message))
         self._tts = tts

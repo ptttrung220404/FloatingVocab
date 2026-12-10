@@ -1,4 +1,4 @@
-"""Filesystem locations: user data in %APPDATA%, read-only resources next to the code."""
+"""Filesystem locations: per-user data folder, read-only resources next to the code."""
 
 import os
 import sys
@@ -8,16 +8,27 @@ from app.core.constants import APP_ID, DB_FILENAME, DEV_DATA_DIR, SETTINGS_FILEN
 
 
 def app_data_dir() -> Path:
-    """%APPDATA%\\FloatingVocabulary, created on first use. Never the install directory."""
-    path = Path(os.environ.get("APPDATA") or Path.home()) / APP_ID
+    r"""The OS's per-user app data folder, created on first use. Never the install directory.
+
+    Windows: %APPDATA%\FloatingVocabulary
+    macOS:   ~/Library/Application Support/FloatingVocabulary
+    Linux:   $XDG_DATA_HOME/FloatingVocabulary (default ~/.local/share)
+    """
+    if sys.platform == "win32":
+        base = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
+    elif sys.platform == "darwin":
+        base = Path.home() / "Library" / "Application Support"
+    else:
+        base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
+    path = base / APP_ID
     path.mkdir(parents=True, exist_ok=True)
     return path
 
 
 def user_data_dir() -> Path:
-    """Where the database and settings live.
+    """Where the database, settings and log live.
     From source: the project's data/ folder (easy to inspect while developing).
-    Packaged .exe: %APPDATA%, because the install folder is usually read-only."""
+    Packaged app: app_data_dir(), because the install folder is usually read-only."""
     if getattr(sys, "frozen", False):
         return app_data_dir()
     return resource_path(DEV_DATA_DIR)

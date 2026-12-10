@@ -72,6 +72,9 @@ class FloatingWidget(QWidget):
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        # macOS hides tool windows whenever the app is not frontmost; a floating widget must
+        # stay visible while the user works in other apps. (No effect on other platforms.)
+        self.setAttribute(Qt.WidgetAttribute.WA_MacAlwaysShowToolWindow)
         self._backdrop_alpha = 0
         self.set_background_opacity(BACKGROUND_OPACITY)
 

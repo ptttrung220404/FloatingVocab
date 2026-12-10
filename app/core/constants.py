@@ -1,5 +1,7 @@
 """Application-wide constants. Values marked (default) are user-tunable via Settings."""
 
+import sys
+
 APP_NAME = "Floating Vocabulary"
 APP_ID = "FloatingVocabulary"  # single-instance pipe name and %APPDATA% folder name
 DB_FILENAME = "dictionary.db"
@@ -23,8 +25,8 @@ QToolButton:hover { color: rgba(255, 255, 255, 235); }
 QToolButton::menu-indicator { image: none; width: 0; }
 """
 
-# Typography (Segoe UI ships with Windows and covers Vietnamese diacritics)
-FONT_FAMILY = "Segoe UI"  # (default)
+# Typography: a system font that ships with the OS and covers Vietnamese diacritics (default)
+FONT_FAMILY = {"win32": "Segoe UI", "darwin": "Helvetica Neue"}.get(sys.platform, "Noto Sans")
 WORD_POINT_SIZE = 18  # (default)
 MEANING_POINT_SIZE = 13  # (default)
 WORD_COLOR = "#ffffff"  # (default)
