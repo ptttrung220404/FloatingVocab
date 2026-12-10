@@ -1,5 +1,6 @@
 """Settings dialog: edits a copy of Settings; the caller applies the result on OK."""
 
+from collections.abc import Callable
 from dataclasses import replace
 
 from PySide6.QtGui import QColor, QFont, QKeySequence
@@ -24,9 +25,10 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt
 
 from app.core.constants import INTERVAL_RANGE
-from app.services.settings_service import FONT_SIZE_RANGE, Settings
+from app.services.settings_service import FONT_SIZE_RANGE, SPEECH_RATE_RANGE, Settings
 
 ALL_TOPICS = "All topics"
+DEFAULT_VOICE = "Windows default"
 
 
 class _ColorButton(QPushButton):
@@ -59,7 +61,16 @@ class _HotkeyEdit(QKeySequenceEdit):
 
 
 class SettingsDialog(QDialog):
-    def __init__(self, settings: Settings, topics: list[str], parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        topics: list[str],
+        voices: list[str] | None = None,
+        preview_voice: Callable[[str, int], None] | None = None,
+        parent: QWidget | None = None,
+    ) -> None:
+        """voices: installed English voices (empty = speech unavailable);
+        preview_voice(voice, rate) speaks a sample for the Test button."""
         super().__init__(parent)
         self.setWindowTitle("Settings")
         self._original = settings
@@ -82,6 +93,36 @@ class SettingsDialog(QDialog):
         self.meaning_size = QSpinBox(minimum=FONT_SIZE_RANGE[0], maximum=FONT_SIZE_RANGE[1], suffix=" pt")
         self.word_color = _ColorButton(settings.word_color)
         self.meaning_color = _ColorButton(settings.meaning_color)
+        self.show_pronunciation = QCheckBox("Show pronunciation (IPA) under the word")
+
+        # Speech
+        voices = voices or []
+        self.voice = QComboBox()
+        self.voice.addItem(DEFAULT_VOICE)
+        self.voice.addItems(voices)
+        self.speech_rate = QSlider(Qt.Orientation.Horizontal, minimum=SPEECH_RATE_RANGE[0], maximum=SPEECH_RATE_RANGE[1])
+        rate_label = QLabel()
+        self.speech_rate.valueChanged.connect(
+            lambda v: rate_label.setText("normal" if v == 0 else ("slower" if v < 0 else "faster"))
+        )
+        test = QPushButton("Test")
+        test.clicked.connect(lambda: preview_voice and preview_voice(self._voice_name(), self.speech_rate.value()))
+        rate_row = QHBoxLayout()
+        rate_row.addWidget(self.speech_rate)
+        rate_row.addWidget(rate_label)
+        rate_row.addWidget(test)
+        self.speak_automatically = QCheckBox("Speak each new word when it appears")
+        speech_rows: list[tuple[str, object]] = [
+            ("Voice", self.voice),
+            ("Speed", rate_row),
+            ("", self.speak_automatically),
+        ]
+        if not voices:
+            for w in (self.voice, self.speech_rate, test, self.speak_automatically):
+                w.setEnabled(False)
+            note = QLabel("No English voice found. Add one in Windows Settings → Time & language → Speech.")
+            note.setWordWrap(True)
+            speech_rows.append(("", note))
 
         # Behaviour
         self.always_on_top = QCheckBox("Keep the widget above other windows")
@@ -91,6 +132,7 @@ class SettingsDialog(QDialog):
         self.hotkey_next = _HotkeyEdit(settings.hotkey_next)
         self.hotkey_click_through = _HotkeyEdit(settings.hotkey_click_through)
         self.hotkey_show_hide = _HotkeyEdit(settings.hotkey_show_hide)
+        self.hotkey_speak = _HotkeyEdit(settings.hotkey_speak)
 
         def group(title: str, rows: list[tuple[str, object]]) -> QGroupBox:
             box = QGroupBox(title)
@@ -122,9 +164,11 @@ class SettingsDialog(QDialog):
                     ("Meaning size", self.meaning_size),
                     ("Word colour", self.word_color),
                     ("Meaning colour", self.meaning_color),
+                    ("", self.show_pronunciation),
                 ],
             )
         )
+        layout.addWidget(group("Speech", speech_rows))
         layout.addWidget(group("Behaviour", [("", self.always_on_top), ("", self.click_through)]))
         layout.addWidget(
             group(
@@ -133,6 +177,7 @@ class SettingsDialog(QDialog):
                     ("Next word", self.hotkey_next),
                     ("Toggle click-through", self.hotkey_click_through),
                     ("Show / hide widget", self.hotkey_show_hide),
+                    ("Speak word", self.hotkey_speak),
                 ],
             )
         )
@@ -151,12 +196,20 @@ class SettingsDialog(QDialog):
         self.meaning_color.set_color(s.meaning_color)
         self.always_on_top.setChecked(s.always_on_top)
         self.click_through.setChecked(s.click_through)
+        self.show_pronunciation.setChecked(s.show_pronunciation)
+        self.voice.setCurrentIndex(max(self.voice.findText(s.voice), 0) if s.voice else 0)
+        self.speech_rate.setValue(s.speech_rate)
+        self.speak_automatically.setChecked(s.speak_automatically)
         for edit, text in (
             (self.hotkey_next, s.hotkey_next),
             (self.hotkey_click_through, s.hotkey_click_through),
             (self.hotkey_show_hide, s.hotkey_show_hide),
+            (self.hotkey_speak, s.hotkey_speak),
         ):
             edit.setKeySequence(QKeySequence.fromString(text, QKeySequence.SequenceFormat.PortableText))
+
+    def _voice_name(self) -> str:
+        return "" if self.voice.currentIndex() <= 0 else self.voice.currentText()
 
     def result_settings(self) -> Settings:
         topic = self.topic.currentText()
@@ -175,4 +228,9 @@ class SettingsDialog(QDialog):
             hotkey_next=self.hotkey_next.text(),
             hotkey_click_through=self.hotkey_click_through.text(),
             hotkey_show_hide=self.hotkey_show_hide.text(),
+            hotkey_speak=self.hotkey_speak.text(),
+            show_pronunciation=self.show_pronunciation.isChecked(),
+            voice=self._voice_name() if self.voice.count() > 1 else self._original.voice,
+            speech_rate=self.speech_rate.value(),
+            speak_automatically=self.speak_automatically.isChecked(),
         )

@@ -1,4 +1,4 @@
-"""Displays one word and its meaning; cross-fades when the entry changes.
+"""Displays one word, its pronunciation (IPA) and meaning; cross-fades when the entry changes.
 
 Text is painted manually with an animated alpha instead of QGraphicsOpacityEffect,
 which renders unreliably inside translucent top-level windows on Windows.
@@ -18,6 +18,8 @@ from app.core.constants import (
     MAX_WORD_LINES,
     MEANING_COLOR,
     MEANING_POINT_SIZE,
+    PRONUNCIATION_ALPHA,
+    PRONUNCIATION_SIZE_DELTA,
     WORD_COLOR,
     WORD_POINT_SIZE,
 )
@@ -51,17 +53,25 @@ def wrap_text(text: str, font: QFont, width: int, max_lines: int) -> list[str]:
     return lines
 
 
+def _ipa_font(family: str, meaning_size: int) -> QFont:
+    """Pronunciation is a step smaller than the meaning: present but secondary."""
+    return QFont(family, max(8, meaning_size - PRONUNCIATION_SIZE_DELTA))
+
+
 class VocabularyView(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_AlwaysShowToolTips)  # window is never active
         self._word_font = QFont(FONT_FAMILY, WORD_POINT_SIZE, QFont.Weight.DemiBold)
         self._meaning_font = QFont(FONT_FAMILY, MEANING_POINT_SIZE)
+        self._ipa_font = _ipa_font(FONT_FAMILY, MEANING_POINT_SIZE)
+        self._show_pronunciation = True
         self._word_color = WORD_COLOR
         self._meaning_color = MEANING_COLOR
         self._empty_text = EMPTY_TEXT
         self._shown: Vocabulary | None = None  # entry currently laid out (None = empty state)
         self._word_lines: list[str] = []
+        self._ipa_lines: list[str] = []
         self._meaning_lines: list[str] = []
         self._pending: object = _NOTHING
         self._alpha = 0.0
@@ -86,10 +96,13 @@ class VocabularyView(QWidget):
         """Change typography; the current entry is re-wrapped immediately."""
         self._word_font = QFont(family, word_size, QFont.Weight.DemiBold)
         self._meaning_font = QFont(family, meaning_size)
+        self._ipa_font = _ipa_font(family, meaning_size)
         self._word_color, self._meaning_color = word_color, meaning_color
-        if self._word_lines or self._meaning_lines:
-            self._layout(self._shown)
-        self.update()
+        self._relayout()
+
+    def set_show_pronunciation(self, show: bool) -> None:
+        self._show_pronunciation = show
+        self._relayout()
 
     def set_empty_text(self, text: str) -> None:
         self._empty_text = text
@@ -99,16 +112,22 @@ class VocabularyView(QWidget):
 
     # --- layout -------------------------------------------------------------
 
+    def _blocks(self) -> list[tuple[list[str], QFont, QColor]]:
+        """Non-empty text blocks top to bottom: word, pronunciation, meaning."""
+        ipa_color = QColor(self._meaning_color)
+        ipa_color.setAlphaF(PRONUNCIATION_ALPHA)
+        blocks = [
+            (self._word_lines, self._word_font, QColor(self._word_color)),
+            (self._ipa_lines, self._ipa_font, ipa_color),
+            (self._meaning_lines, self._meaning_font, QColor(self._meaning_color)),
+        ]
+        return [b for b in blocks if b[0]]
+
     def sizeHint(self) -> QSize:
-        word_fm, meaning_fm = QFontMetrics(self._word_font), QFontMetrics(self._meaning_font)
-        width = max(
-            [word_fm.horizontalAdvance(s) for s in self._word_lines]
-            + [meaning_fm.horizontalAdvance(s) for s in self._meaning_lines]
-            + [1]
-        )
-        height = len(self._word_lines) * word_fm.lineSpacing() + len(self._meaning_lines) * meaning_fm.lineSpacing()
-        if self._word_lines and self._meaning_lines:
-            height += LINE_GAP
+        blocks = self._blocks()
+        width = max([QFontMetrics(font).horizontalAdvance(s) for lines, font, _ in blocks for s in lines] + [1])
+        height = sum(len(lines) * QFontMetrics(font).lineSpacing() for lines, font, _ in blocks)
+        height += LINE_GAP * max(0, len(blocks) - 1)
         return QSize(width + 1, max(height, 1))
 
     def minimumSizeHint(self) -> QSize:
@@ -122,21 +141,15 @@ class VocabularyView(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
         y = 0
-        y = self._draw_block(painter, y, self._word_lines, self._word_font, self._word_color)
-        if self._word_lines:
+        for lines, font, color in self._blocks():
+            fm = QFontMetrics(font)
+            color.setAlphaF(color.alphaF() * self._alpha)
+            painter.setFont(font)
+            painter.setPen(color)
+            for line in lines:
+                painter.drawText(QPointF(0, y + fm.ascent()), line)
+                y += fm.lineSpacing()
             y += LINE_GAP
-        self._draw_block(painter, y, self._meaning_lines, self._meaning_font, self._meaning_color)
-
-    def _draw_block(self, painter: QPainter, y: int, lines: list[str], font: QFont, color: str) -> int:
-        fm = QFontMetrics(font)
-        c = QColor(color)
-        c.setAlphaF(c.alphaF() * self._alpha)
-        painter.setFont(font)
-        painter.setPen(c)
-        for line in lines:
-            painter.drawText(QPointF(0, y + fm.ascent()), line)
-            y += fm.lineSpacing()
-        return y
 
     # --- transition ---------------------------------------------------------
 
@@ -144,15 +157,26 @@ class VocabularyView(QWidget):
         vocab, self._pending = self._pending, _NOTHING
         self._layout(vocab)
 
+    def _relayout(self) -> None:
+        """Re-wrap what is on screen after a style change (nothing to do before the first entry)."""
+        if self._word_lines or self._meaning_lines:
+            self._layout(self._shown)
+        self.update()
+
     def _layout(self, vocab: Vocabulary | None) -> None:
         self._shown = vocab
+        self._word_lines, self._ipa_lines = [], []
         if vocab is None:
-            self._word_lines = []
             self._meaning_lines = wrap_text(self._empty_text, self._meaning_font, MAX_TEXT_WIDTH, 2)
-        else:
-            self._word_lines = wrap_text(vocab.word, self._word_font, MAX_TEXT_WIDTH, MAX_WORD_LINES)
-            self._meaning_lines = wrap_text(vocab.meaning, self._meaning_font, MAX_TEXT_WIDTH, MAX_MEANING_LINES)
-        self.setToolTip("" if vocab is None else f"{vocab.word}\n{vocab.meaning}")  # full text if elided
+            self.setToolTip("")
+            self.updateGeometry()
+            return
+        self._word_lines = wrap_text(vocab.word, self._word_font, MAX_TEXT_WIDTH, MAX_WORD_LINES)
+        if self._show_pronunciation and vocab.pronunciation:
+            self._ipa_lines = wrap_text(vocab.pronunciation, self._ipa_font, MAX_TEXT_WIDTH, 1)
+        self._meaning_lines = wrap_text(vocab.meaning, self._meaning_font, MAX_TEXT_WIDTH, MAX_MEANING_LINES)
+        tooltip = [vocab.word, vocab.pronunciation or "", vocab.meaning, vocab.example or ""]
+        self.setToolTip("\n".join(t for t in tooltip if t))  # full entry, also when text is elided
         self.updateGeometry()
 
     def _fade_to(self, target: float) -> None:

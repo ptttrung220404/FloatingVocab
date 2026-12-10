@@ -9,11 +9,25 @@ a = Analysis(
 )
 
 
+_UNNEEDED = (
+    # Software OpenGL fallback (~20 MB): the widget paints with the raster engine.
+    "opengl32sw.dll",
+    # Qt's own UI translations (~7 MB): this app's UI is English.
+    "PySide6/translations/",
+    # Pulled in by PySide6-Addons but unused: the on-screen virtual keyboard plugin and the
+    # Qt Quick/QML/OpenGL stack it needs (~14 MB) ...
+    "qtvirtualkeyboardplugin.dll", "Qt6VirtualKeyboard.dll", "Qt6Quick.dll", "Qt6Qml", "Qt6OpenGL.dll",
+    # ... and the FFmpeg media backend (~19 MB, video/audio-file codecs). Speech only needs
+    # Qt Multimedia's audio output, which the Windows media plugin provides.
+    "ffmpegmediaplugin.dll", "avcodec-", "avformat-", "avutil-", "swresample-", "swscale-",
+    "Qt6MultimediaWidgets.dll",
+    "qtexttospeech_mock.dll",  # silent engine for tests only
+)
+
+
 def _needed(entry) -> bool:
     name = entry[0].replace("\\", "/")
-    # opengl32sw.dll (~20 MB): software OpenGL fallback; the widget paints with the raster engine.
-    # translations (~7 MB): Qt's own UI strings; this app's UI is English.
-    return not (name.endswith("opengl32sw.dll") or name.startswith("PySide6/translations/"))
+    return not any(part in name for part in _UNNEEDED)
 
 
 a.binaries = [b for b in a.binaries if _needed(b)]

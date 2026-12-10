@@ -1,3 +1,4 @@
-PySide6-Essentials>=6.8
+PySide6-Essentials==6.12.1
+PySide6-Addons==6.12.1  # QtTextToSpeech; must match Essentials exactly
 pytest>=8
-pyinstaller>=6.10  # packaging only (Milestone 6)
+pyinstaller>=6.10  # packaging only (build.bat)

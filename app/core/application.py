@@ -12,7 +12,16 @@ from PySide6.QtGui import QAction, QActionGroup
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QMessageBox, QStyle, QSystemTrayIcon
 
-from app.core.constants import APP_ID, APP_NAME, EMPTY_TEXT, HISTORY_KEEP, INTERVAL_PRESETS, RECENT_WINDOW, SAMPLE_CSV
+from app.core.constants import (
+    APP_ID,
+    APP_NAME,
+    EMPTY_TEXT,
+    FADE_MS,
+    HISTORY_KEEP,
+    INTERVAL_PRESETS,
+    RECENT_WINDOW,
+    SAMPLE_CSV,
+)
 from app.core.paths import database_path, resource_path, settings_path
 from app.database.connection import connect
 from app.platform.windows_hotkeys import GlobalHotkeys
@@ -20,6 +29,7 @@ from app.repositories.history_repository import HistoryRepository
 from app.repositories.vocabulary_repository import VocabularyRepository
 from app.services.rotation_service import RotationService
 from app.services.settings_service import Settings, SettingsService
+from app.services.speech_service import SpeechService
 from app.services.vocabulary_service import VocabularyError, VocabularyService
 from app.ui.dialogs.settings_dialog import SettingsDialog
 from app.ui.dialogs.word_manager_dialog import WordManagerDialog
@@ -28,6 +38,7 @@ from app.ui.widgets.floating_widget import FloatingWidget
 log = logging.getLogger(__name__)
 
 _MAX_ERRORS_SHOWN = 10
+_VOICE_SAMPLE = "Hello! This is how new words will sound."
 
 
 _MSG_SHOW, _MSG_QUIT = b"show", b"quit"
@@ -126,6 +137,17 @@ def run(argv: list[str]) -> int:
         vocabulary_repo, HistoryRepository(conn, keep=HISTORY_KEEP), s.interval_seconds * 1000, RECENT_WINDOW
     )
     rotation.set_topic(s.topic)
+    speech = SpeechService()
+
+    def apply_speech(st: Settings) -> None:
+        speech.set_voice(st.voice)
+        speech.set_rate(st.speech_rate / 10)
+
+    apply_speech(s)
+
+    def speak_current() -> None:
+        if rotation.current is not None:
+            speech.speak(rotation.current.word)
 
     # --- widget -------------------------------------------------------------
     widget = FloatingWidget()
@@ -134,6 +156,7 @@ def run(argv: list[str]) -> int:
     def apply_appearance(st: Settings) -> None:
         view.set_style(st.font_family, st.word_font_size, st.meaning_font_size, st.word_color, st.meaning_color)
         view.set_empty_text(_empty_text(st.topic))
+        view.set_show_pronunciation(st.show_pronunciation)
         widget.set_background_opacity(st.background_opacity)
         widget.set_always_on_top(st.always_on_top)
         widget.set_click_through(st.click_through)
@@ -179,12 +202,23 @@ def run(argv: list[str]) -> int:
             rotation.next()  # the shown word may have been edited, deleted or marked learned
 
     def open_settings() -> None:
-        dialog = SettingsDialog(settings_service.settings, service.topics())
-        if dialog.exec():
+        def preview(voice: str, rate: int) -> None:
+            speech.set_voice(voice)
+            speech.set_rate(rate / 10)
+            speech.speak(_VOICE_SAMPLE)
+
+        dialog = SettingsDialog(settings_service.settings, service.topics(), speech.voice_names(), preview)
+        accepted = dialog.exec()
+        apply_speech(settings_service.settings)  # undo any voice preview
+        if accepted:
             settings_service.update(**asdict(dialog.result_settings()))
 
     menu.addAction("Next word", rotation.next)
     learned_action = menu.addAction("Mark as learned", mark_learned)
+    speak_action = menu.addAction("Speak word", speak_current)
+    speak_action.setEnabled(speech.available)
+    if not speech.available:
+        speak_action.setToolTip("No English voice available")
     menu.addSeparator()
 
     interval_menu = menu.addMenu("Change every")
@@ -268,6 +302,7 @@ def run(argv: list[str]) -> int:
                 (st.hotkey_next, rotation.next),
                 (st.hotkey_click_through, toggle_click_through),
                 (st.hotkey_show_hide, toggle_visible),
+                (st.hotkey_speak if speech.available else "", speak_current),
             )
             if (problem := hotkeys.register(text, callback))
         ]
@@ -284,11 +319,13 @@ def run(argv: list[str]) -> int:
         if new.interval_seconds != old.interval_seconds:
             rotation.set_interval(new.interval_seconds * 1000)
         apply_appearance(new)
+        apply_speech(new)
         sync_menu_checks(new)
-        if (new.hotkey_next, new.hotkey_click_through, new.hotkey_show_hide) != (
+        if (new.hotkey_next, new.hotkey_click_through, new.hotkey_show_hide, new.hotkey_speak) != (
             old.hotkey_next,
             old.hotkey_click_through,
             old.hotkey_show_hide,
+            old.hotkey_speak,
         ):
             register_hotkeys(new)
         if new.topic != old.topic:
@@ -300,6 +337,14 @@ def run(argv: list[str]) -> int:
 
     rotation.vocabulary_changed.connect(view.set_vocabulary)
     rotation.vocabulary_changed.connect(lambda vocab: learned_action.setEnabled(vocab is not None))
+    rotation.vocabulary_changed.connect(lambda vocab: speak_action.setEnabled(speech.available and vocab is not None))
+
+    def auto_speak(vocab: object) -> None:
+        if vocab is not None and settings_service.settings.speak_automatically and widget.isVisible():
+            # Wait for the fade-out so the voice matches the word on screen.
+            QTimer.singleShot(FADE_MS, speak_current)
+
+    rotation.vocabulary_changed.connect(auto_speak)
 
     def on_instance_message() -> None:
         """A second launch brings the widget back into view; `--quit` exits cleanly."""

@@ -33,6 +33,8 @@ LINE_GAP = 2  # px between word block and meaning block
 MAX_TEXT_WIDTH = 360  # px (logical); longer text wraps
 MAX_WORD_LINES = 2
 MAX_MEANING_LINES = 3  # beyond this the text is elided with "…"
+PRONUNCIATION_SIZE_DELTA = 2  # IPA is drawn this many pt smaller than the meaning
+PRONUNCIATION_ALPHA = 0.7  # ...in the meaning colour at this opacity
 EMPTY_TEXT = "No words to show — import a CSV"
 
 FADE_MS = 350  # duration of a full fade out or fade in
@@ -48,5 +50,8 @@ HISTORY_KEEP = 1000  # display_history rows kept; older ones are pruned
 HOTKEY_NEXT = "Ctrl+Alt+N"
 HOTKEY_CLICK_THROUGH = "Ctrl+Alt+C"
 HOTKEY_SHOW_HIDE = "Ctrl+Alt+H"
+HOTKEY_SPEAK = "Ctrl+Alt+S"
+
+SPEECH_LANGUAGE = "en_US"  # preferred voice locale; any English voice is used as a fallback
 
 POSITION_SAVE_DELAY_MS = 800  # save the widget position this long after it stops moving

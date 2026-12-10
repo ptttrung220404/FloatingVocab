@@ -15,6 +15,7 @@ from app.core.constants import (
     HOTKEY_CLICK_THROUGH,
     HOTKEY_NEXT,
     HOTKEY_SHOW_HIDE,
+    HOTKEY_SPEAK,
     INTERVAL_RANGE,
     INTERVAL_SECONDS,
     MEANING_COLOR,
@@ -26,6 +27,7 @@ from app.core.constants import (
 log = logging.getLogger(__name__)
 
 FONT_SIZE_RANGE = (8, 72)
+SPEECH_RATE_RANGE = (-10, 10)  # tenths: -10 = slowest, 0 = normal, 10 = fastest
 _COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
 
 
@@ -45,6 +47,11 @@ class Settings:
     hotkey_next: str = HOTKEY_NEXT  # "" disables a hotkey
     hotkey_click_through: str = HOTKEY_CLICK_THROUGH
     hotkey_show_hide: str = HOTKEY_SHOW_HIDE
+    hotkey_speak: str = HOTKEY_SPEAK
+    show_pronunciation: bool = True  # IPA line under the word
+    speak_automatically: bool = False  # say each new word when it appears
+    voice: str = ""  # installed English voice name; "" = Windows default
+    speech_rate: int = 0  # see SPEECH_RATE_RANGE
 
 
 def _clamp(value: int, bounds: tuple[int, int]) -> int:
@@ -78,6 +85,7 @@ def validate(raw: dict) -> Settings:
     values["background_opacity"] = _clamp(values["background_opacity"], (0, 100))
     values["word_font_size"] = _clamp(values["word_font_size"], FONT_SIZE_RANGE)
     values["meaning_font_size"] = _clamp(values["meaning_font_size"], FONT_SIZE_RANGE)
+    values["speech_rate"] = _clamp(values["speech_rate"], SPEECH_RATE_RANGE)
     for key in ("word_color", "meaning_color"):
         if not _COLOR.match(values[key]):
             values[key] = getattr(defaults, key)

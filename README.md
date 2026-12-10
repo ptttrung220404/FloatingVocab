@@ -6,7 +6,7 @@ while you work. Fully offline.
 
 ## Tech stack
 
-Python 3.12+ (developed on 3.13) · PySide6 · SQLite · JSON settings · pytest · PyInstaller
+Python 3.12+ (developed on 3.13) · PySide6 (Essentials + Addons for QtTextToSpeech) · SQLite · JSON settings · pytest · PyInstaller
 
 ## Setup
 
@@ -27,7 +27,7 @@ pytest              # automated tests
 
 - **Move:** drag the widget with the left mouse button.
 - **Menu:** the ⚙ button at the top right, a right-click on the widget, or the tray icon:
-  - *Next word*, *Mark as learned*
+  - *Next word*, *Mark as learned*, *Speak word*
   - *Change every* ▸ 10 s · 20 s · 30 s · 1 min · 2 min · 5 min (any 5–3600 s in Settings)
   - *Topic* ▸ All topics or a single topic
   - *Manage words…* — search, filter by topic / learned, add, edit, delete, mark learned / learning
@@ -40,8 +40,11 @@ pytest              # automated tests
   | `Ctrl+Alt+N` | Next word |
   | `Ctrl+Alt+C` | Toggle click-through |
   | `Ctrl+Alt+H` | Show / hide the widget |
+  | `Ctrl+Alt+S` | Speak the current word |
+- **Pronunciation:** the IPA from the `pronunciation` column is shown under the word (smaller, dimmer); turn it off in Settings. Hover the widget for the full entry incl. example.
+- **Speech:** *Speak word* / `Ctrl+Alt+S` reads the word aloud with the English voices built into Windows (offline). Settings → Speech: voice, speed, and *Speak each new word when it appears*. More voices: Windows Settings → Time & language → Speech.
 - **Click-through:** mouse clicks pass to the window underneath and the ⚙ button hides. Turn it off from the tray icon menu or `Ctrl+Alt+C`.
-- **Settings…:** interval, topic, background opacity, font, word/meaning size and colour, always on top, click-through, hotkeys. The widget position is remembered automatically.
+- **Settings…:** interval, topic, background opacity, font, word/meaning size and colour, pronunciation line, voice / speed / auto-speak, always on top, click-through, hotkeys. The widget position is remembered automatically.
 - **Hover** the text to see the full entry when a long meaning is cut off with “…”.
 - Launching a second copy does not start another instance; it brings the existing widget back into view.
 
@@ -52,7 +55,7 @@ build.bat
 ```
 
 Runs the test suite, then PyInstaller (`FloatingVocabulary.spec`) and produces
-`dist\FloatingVocabulary\` (~68 MB, one folder). Copy the **whole folder** anywhere and run
+`dist\FloatingVocabulary\` (~71 MB, one folder; unused Qt parts such as FFmpeg, Qt Quick and the virtual keyboard are stripped in the spec). Copy the **whole folder** anywhere and run
 `FloatingVocabulary.exe` — no Python needed on the target PC.
 
 - `FloatingVocabulary.exe --quit` asks a running copy to exit cleanly (useful for scripts / before updating).
@@ -107,6 +110,7 @@ app/services/vocabulary_service.py         validation, CRUD, topics, CSV import
 app/services/rotation_service.py           next-word selection + QTimer, emits vocabulary_changed
 app/repositories/history_repository.py     display history (record, recent, prune)
 app/services/settings_service.py           Settings dataclass, validated JSON load / atomic save
+app/services/speech_service.py             text-to-speech with installed Windows voices (QtTextToSpeech)
 app/platform/windows_hotkeys.py            global hotkeys (Win32 RegisterHotKey) — only Windows-specific code
 app/ui/dialogs/settings_dialog.py          Settings dialog
 app/ui/dialogs/word_manager_dialog.py      word manager + add/edit form
@@ -126,7 +130,7 @@ tests/                          pytest suite
 
 ## Verification
 
-Automated: `pytest` (83 tests — services, repositories, migrations, CSV import, rotation incl. timer,
+Automated: `pytest` (92 tests — services, repositories, migrations, CSV import, rotation incl. timer,
 settings validation, hotkey parsing, dialogs, view wrapping/fade, window geometry).
 
 Measured on the packaged exe (Windows 11, 5 s rotation, 2-minute soak): startup to running < 0.5 s,
@@ -147,6 +151,7 @@ Manual checklist (desktop behaviour that cannot be unit-tested):
 
 - Always-on-top cannot stay above exclusive-fullscreen games or UAC prompts (Windows behaviour).
 - No installer or start-with-Windows option; the exe is unsigned, so Windows SmartScreen may warn on first run ("More info → Run anyway"). The exe uses the default icon.
+- Speech reads the English word only, and only voices installed in Windows are available (David, Zira, Mark by default).
 - Topic selection is one topic or all; several topics at once is not supported yet.
 - Hotkeys need Ctrl, Alt or Win plus a letter, digit, F-key, arrow, Space or navigation key. A hotkey already taken by another app is reported via a tray notification.
 - Topics can be added or reassigned per word, but not renamed or deleted from the UI (use DB Browser).
