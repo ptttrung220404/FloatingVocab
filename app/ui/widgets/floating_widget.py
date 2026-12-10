@@ -22,6 +22,7 @@ from app.core.constants import (
     MIN_REACHABLE,
     POSITION_SAVE_DELAY_MS,
     SCREEN_MARGIN,
+    WIDGET_WIDTH,
 )
 from app.ui.widgets.vocabulary_view import VocabularyView
 
@@ -93,6 +94,8 @@ class FloatingWidget(QWidget):
         layout.setSizeConstraint(QLayout.SizeConstraint.SetFixedSize)  # window follows text size
         layout.addWidget(self.view)
         layout.addWidget(self.menu_button, 0, Qt.AlignmentFlag.AlignTop)
+        self._width = WIDGET_WIDTH
+        self._apply_width()
 
         self._watch_screens()
 
@@ -120,6 +123,16 @@ class FloatingWidget(QWidget):
         self._backdrop_alpha = max(1, round(255 * percent / 100))
         self.update()
 
+    def set_width(self, width: int) -> None:
+        """Fixed total width in logical px; the text column gets what margins and ⚙ leave."""
+        self._width = width
+        self._apply_width()
+
+    def _apply_width(self) -> None:
+        left, _, right, _ = CONTENT_MARGINS
+        button = self.menu_button.sizeHint().width() + MENU_BUTTON_SPACING if self.menu_button.isVisibleTo(self) else 0
+        self.view.set_text_width(self._width - left - right - button)
+
     def set_always_on_top(self, on: bool) -> None:
         self._set_window_flag(Qt.WindowType.WindowStaysOnTopHint, on)
 
@@ -127,6 +140,7 @@ class FloatingWidget(QWidget):
         """Mouse events pass to the windows below. The ⚙ button is hidden since it can't be clicked;
         the tray menu and the global hotkey turn the mode off again."""
         self.menu_button.setVisible(not on)
+        self._apply_width()  # same total width with or without the ⚙ button
         self._set_window_flag(Qt.WindowType.WindowTransparentForInput, on)
 
     def is_click_through(self) -> bool:

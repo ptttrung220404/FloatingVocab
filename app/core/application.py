@@ -158,6 +158,8 @@ def run(argv: list[str]) -> int:
         view.set_empty_text(_empty_text(st.topic))
         view.set_show_pronunciation(st.show_pronunciation)
         widget.set_background_opacity(st.background_opacity)
+        widget.set_width(st.widget_width)
+        view.set_speaker_visible(speech.available and not st.click_through)
         widget.set_always_on_top(st.always_on_top)
         widget.set_click_through(st.click_through)
 
@@ -345,6 +347,8 @@ def run(argv: list[str]) -> int:
             QTimer.singleShot(FADE_MS, speak_current)
 
     rotation.vocabulary_changed.connect(auto_speak)
+    # Speaker icon: say the word that is on screen (rotation may already be fading to the next one).
+    view.speak_requested.connect(lambda: view.shown is not None and speech.speak(view.shown.word))
 
     def on_instance_message() -> None:
         """A second launch brings the widget back into view; `--quit` exits cleanly."""

@@ -4,8 +4,18 @@ Text is painted manually with an animated alpha instead of QGraphicsOpacityEffec
 which renders unreliably inside translucent top-level windows on Windows.
 """
 
-from PySide6.QtCore import QPointF, QSize, Qt, QVariantAnimation
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPaintEvent, QTextLayout
+from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, QVariantAnimation, Signal
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QFontMetrics,
+    QMouseEvent,
+    QPainter,
+    QPainterPath,
+    QPaintEvent,
+    QPen,
+    QTextLayout,
+)
 from PySide6.QtWidgets import QWidget
 
 from app.core.constants import (
@@ -20,6 +30,8 @@ from app.core.constants import (
     MEANING_POINT_SIZE,
     PRONUNCIATION_ALPHA,
     PRONUNCIATION_SIZE_DELTA,
+    SPEAKER_ALPHA,
+    SPEAKER_GAP,
     WORD_COLOR,
     WORD_POINT_SIZE,
 )
@@ -58,10 +70,37 @@ def _ipa_font(family: str, meaning_size: int) -> QFont:
     return QFont(family, max(8, meaning_size - PRONUNCIATION_SIZE_DELTA))
 
 
+def draw_speaker(painter: QPainter, rect: QRectF, color: QColor) -> None:
+    """Vector speaker icon (cone + two sound waves); crisp at any DPI, matches the text colour."""
+    s, x, y = rect.width(), rect.x(), rect.y()
+    body = QPainterPath()
+    body.moveTo(x, y + 0.36 * s)
+    for px, py in ((0.22, 0.36), (0.5, 0.12), (0.5, 0.88), (0.22, 0.64), (0.0, 0.64)):
+        body.lineTo(x + px * s, y + py * s)
+    body.closeSubpath()
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(color)
+    painter.drawPath(body)
+    pen = QPen(color, max(1.2, s * 0.09))
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    painter.setPen(pen)
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    cx, cy = x + 0.5 * s, y + 0.5 * s
+    for r in (0.2 * s, 0.38 * s):
+        painter.drawArc(QRectF(cx - r, cy - r, 2 * r, 2 * r), -45 * 16, 90 * 16)
+
+
 class VocabularyView(QWidget):
+    speak_requested = Signal()  # the speaker icon was clicked
+
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_AlwaysShowToolTips)  # window is never active
+        self.setMouseTracking(True)  # hover feedback on the speaker icon
+        self._text_width = MAX_TEXT_WIDTH
+        self._speaker_visible = False
+        self._speaker_hover = False
         self._word_font = QFont(FONT_FAMILY, WORD_POINT_SIZE, QFont.Weight.DemiBold)
         self._meaning_font = QFont(FONT_FAMILY, MEANING_POINT_SIZE)
         self._ipa_font = _ipa_font(FONT_FAMILY, MEANING_POINT_SIZE)
@@ -104,6 +143,20 @@ class VocabularyView(QWidget):
         self._show_pronunciation = show
         self._relayout()
 
+    def set_text_width(self, width: int) -> None:
+        """Fixed width of the text column; text wraps inside it."""
+        self._text_width = max(80, width)
+        self._relayout()
+
+    def set_speaker_visible(self, visible: bool) -> None:
+        self._speaker_visible = visible
+        self._relayout()
+
+    @property
+    def shown(self) -> Vocabulary | None:
+        """The entry currently on screen (lags the rotation by the fade-out)."""
+        return self._shown
+
     def set_empty_text(self, text: str) -> None:
         self._empty_text = text
         if self._shown is None and self._meaning_lines:
@@ -112,23 +165,41 @@ class VocabularyView(QWidget):
 
     # --- layout -------------------------------------------------------------
 
-    def _blocks(self) -> list[tuple[list[str], QFont, QColor]]:
-        """Non-empty text blocks top to bottom: word, pronunciation, meaning."""
+    def _blocks(self) -> list[tuple[str, list[str], QFont, QColor]]:
+        """Non-empty text blocks top to bottom: (name, lines, font, colour)."""
         ipa_color = QColor(self._meaning_color)
         ipa_color.setAlphaF(PRONUNCIATION_ALPHA)
         blocks = [
-            (self._word_lines, self._word_font, QColor(self._word_color)),
-            (self._ipa_lines, self._ipa_font, ipa_color),
-            (self._meaning_lines, self._meaning_font, QColor(self._meaning_color)),
+            ("word", self._word_lines, self._word_font, QColor(self._word_color)),
+            ("ipa", self._ipa_lines, self._ipa_font, ipa_color),
+            ("meaning", self._meaning_lines, self._meaning_font, QColor(self._meaning_color)),
         ]
-        return [b for b in blocks if b[0]]
+        return [b for b in blocks if b[1]]
 
     def sizeHint(self) -> QSize:
         blocks = self._blocks()
-        width = max([QFontMetrics(font).horizontalAdvance(s) for lines, font, _ in blocks for s in lines] + [1])
-        height = sum(len(lines) * QFontMetrics(font).lineSpacing() for lines, font, _ in blocks)
+        height = sum(len(lines) * QFontMetrics(font).lineSpacing() for _, lines, font, _ in blocks)
         height += LINE_GAP * max(0, len(blocks) - 1)
-        return QSize(width + 1, max(height, 1))
+        return QSize(self._text_width, max(height, 1))  # fixed width; height follows the text
+
+    def _speaker_size(self) -> int:
+        return round(QFontMetrics(self._ipa_font).height() * 0.85)
+
+    def speaker_rect(self) -> QRectF | None:
+        """Where the speaker icon sits: after the IPA line, or after the word if there is no IPA."""
+        if not self._speaker_visible or self._shown is None:
+            return None
+        host = "ipa" if self._ipa_lines else "word"
+        y = 0
+        for name, lines, font, _ in self._blocks():
+            fm = QFontMetrics(font)
+            if name == host:
+                y += (len(lines) - 1) * fm.lineSpacing()  # last line of the host block
+                size = self._speaker_size()
+                x = fm.horizontalAdvance(lines[-1]) + SPEAKER_GAP
+                return QRectF(x, y + (fm.height() - size) / 2, size, size)
+            y += len(lines) * fm.lineSpacing() + LINE_GAP
+        return None
 
     def minimumSizeHint(self) -> QSize:
         return self.sizeHint()
@@ -141,7 +212,7 @@ class VocabularyView(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
         y = 0
-        for lines, font, color in self._blocks():
+        for _, lines, font, color in self._blocks():
             fm = QFontMetrics(font)
             color.setAlphaF(color.alphaF() * self._alpha)
             painter.setFont(font)
@@ -150,6 +221,40 @@ class VocabularyView(QWidget):
                 painter.drawText(QPointF(0, y + fm.ascent()), line)
                 y += fm.lineSpacing()
             y += LINE_GAP
+        if (rect := self.speaker_rect()) is not None:
+            color = QColor(self._meaning_color)
+            color.setAlphaF((1.0 if self._speaker_hover else SPEAKER_ALPHA) * self._alpha)
+            draw_speaker(painter, rect, color)
+
+    # --- speaker clicks (everything else falls through to the window: drag) --
+
+    def _on_speaker(self, pos: QPointF) -> bool:
+        rect = self.speaker_rect()
+        return rect is not None and self._alpha > 0.5 and rect.adjusted(-4, -4, 4, 4).contains(pos)
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton and self._on_speaker(event.position()):
+            self.speak_requested.emit()
+            event.accept()
+        else:
+            event.ignore()  # parent starts the window drag
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        self._set_speaker_hover(self._on_speaker(event.position()))
+        event.ignore()
+
+    def leaveEvent(self, event: QEvent) -> None:
+        self._set_speaker_hover(False)
+        super().leaveEvent(event)
+
+    def _set_speaker_hover(self, hover: bool) -> None:
+        if hover != self._speaker_hover:
+            self._speaker_hover = hover
+            if hover:
+                self.setCursor(Qt.CursorShape.PointingHandCursor)
+            else:
+                self.unsetCursor()
+            self.update()
 
     # --- transition ---------------------------------------------------------
 
@@ -166,15 +271,19 @@ class VocabularyView(QWidget):
     def _layout(self, vocab: Vocabulary | None) -> None:
         self._shown = vocab
         self._word_lines, self._ipa_lines = [], []
+        width = self._text_width
         if vocab is None:
-            self._meaning_lines = wrap_text(self._empty_text, self._meaning_font, MAX_TEXT_WIDTH, 2)
+            self._meaning_lines = wrap_text(self._empty_text, self._meaning_font, width, 2)
             self.setToolTip("")
             self.updateGeometry()
             return
-        self._word_lines = wrap_text(vocab.word, self._word_font, MAX_TEXT_WIDTH, MAX_WORD_LINES)
+        # The line hosting the speaker icon wraps narrower so the icon always fits beside it.
+        reserve = self._speaker_size() + SPEAKER_GAP if self._speaker_visible else 0
         if self._show_pronunciation and vocab.pronunciation:
-            self._ipa_lines = wrap_text(vocab.pronunciation, self._ipa_font, MAX_TEXT_WIDTH, 1)
-        self._meaning_lines = wrap_text(vocab.meaning, self._meaning_font, MAX_TEXT_WIDTH, MAX_MEANING_LINES)
+            self._ipa_lines = wrap_text(vocab.pronunciation, self._ipa_font, width - reserve, 1)
+        word_width = width if self._ipa_lines else width - reserve
+        self._word_lines = wrap_text(vocab.word, self._word_font, word_width, MAX_WORD_LINES)
+        self._meaning_lines = wrap_text(vocab.meaning, self._meaning_font, width, MAX_MEANING_LINES)
         tooltip = [vocab.word, vocab.pronunciation or "", vocab.meaning, vocab.example or ""]
         self.setToolTip("\n".join(t for t in tooltip if t))  # full entry, also when text is elided
         self.updateGeometry()

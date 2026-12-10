@@ -21,6 +21,8 @@ from app.core.constants import (
     MEANING_COLOR,
     MEANING_POINT_SIZE,
     WORD_COLOR,
+    WIDGET_WIDTH,
+    WIDGET_WIDTH_RANGE,
     WORD_POINT_SIZE,
 )
 
@@ -36,6 +38,7 @@ class Settings:
     interval_seconds: int = INTERVAL_SECONDS
     topic: str | None = None  # None = all topics
     background_opacity: int = BACKGROUND_OPACITY  # percent
+    widget_width: int = WIDGET_WIDTH  # px; fixed, height follows the text
     font_family: str = FONT_FAMILY
     word_font_size: int = WORD_POINT_SIZE
     meaning_font_size: int = MEANING_POINT_SIZE
@@ -85,6 +88,7 @@ def validate(raw: dict) -> Settings:
     values["background_opacity"] = _clamp(values["background_opacity"], (0, 100))
     values["word_font_size"] = _clamp(values["word_font_size"], FONT_SIZE_RANGE)
     values["meaning_font_size"] = _clamp(values["meaning_font_size"], FONT_SIZE_RANGE)
+    values["widget_width"] = _clamp(values["widget_width"], WIDGET_WIDTH_RANGE)
     values["speech_rate"] = _clamp(values["speech_rate"], SPEECH_RATE_RANGE)
     for key in ("word_color", "meaning_color"):
         if not _COLOR.match(values[key]):

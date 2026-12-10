@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt
 
-from app.core.constants import INTERVAL_RANGE
+from app.core.constants import INTERVAL_RANGE, WIDGET_WIDTH_RANGE
 from app.services.settings_service import FONT_SIZE_RANGE, SPEECH_RATE_RANGE, Settings
 
 ALL_TOPICS = "All topics"
@@ -88,6 +88,8 @@ class SettingsDialog(QDialog):
         opacity_row = QHBoxLayout()
         opacity_row.addWidget(self.opacity)
         opacity_row.addWidget(opacity_label)
+        self.widget_width = QSpinBox(minimum=WIDGET_WIDTH_RANGE[0], maximum=WIDGET_WIDTH_RANGE[1], suffix=" px")
+        self.widget_width.setSingleStep(20)
         self.font_family = QFontComboBox()
         self.word_size = QSpinBox(minimum=FONT_SIZE_RANGE[0], maximum=FONT_SIZE_RANGE[1], suffix=" pt")
         self.meaning_size = QSpinBox(minimum=FONT_SIZE_RANGE[0], maximum=FONT_SIZE_RANGE[1], suffix=" pt")
@@ -159,6 +161,7 @@ class SettingsDialog(QDialog):
                 "Appearance",
                 [
                     ("Background opacity", opacity_row),
+                    ("Widget width", self.widget_width),
                     ("Font", self.font_family),
                     ("Word size", self.word_size),
                     ("Meaning size", self.meaning_size),
@@ -189,6 +192,7 @@ class SettingsDialog(QDialog):
         index = self.topic.findText(s.topic) if s.topic else 0
         self.topic.setCurrentIndex(max(index, 0))
         self.opacity.setValue(s.background_opacity)
+        self.widget_width.setValue(s.widget_width)
         self.font_family.setCurrentFont(QFont(s.font_family))
         self.word_size.setValue(s.word_font_size)
         self.meaning_size.setValue(s.meaning_font_size)
@@ -218,6 +222,7 @@ class SettingsDialog(QDialog):
             interval_seconds=self.interval.value(),
             topic=None if self.topic.currentIndex() == 0 else topic,
             background_opacity=self.opacity.value(),
+            widget_width=self.widget_width.value(),
             font_family=self.font_family.currentFont().family(),
             word_font_size=self.word_size.value(),
             meaning_font_size=self.meaning_size.value(),

@@ -42,9 +42,11 @@ pytest              # automated tests
   | `Ctrl+Alt+H` | Show / hide the widget |
   | `Ctrl+Alt+S` | Speak the current word |
 - **Pronunciation:** the IPA from the `pronunciation` column is shown under the word (smaller, dimmer); turn it off in Settings. Hover the widget for the full entry incl. example.
+- **Speaker icon** 🔈 after the IPA (or after the word when there is no IPA): click it to hear the word. Clicking anywhere else on the widget still drags it.
+- **Fixed width:** the widget is 460 px wide by default (Settings → Widget width, 280–1000 px); long text wraps inside it and only the height changes.
 - **Speech:** *Speak word* / `Ctrl+Alt+S` reads the word aloud with the English voices built into Windows (offline). Settings → Speech: voice, speed, and *Speak each new word when it appears*. More voices: Windows Settings → Time & language → Speech.
 - **Click-through:** mouse clicks pass to the window underneath and the ⚙ button hides. Turn it off from the tray icon menu or `Ctrl+Alt+C`.
-- **Settings…:** interval, topic, background opacity, font, word/meaning size and colour, pronunciation line, voice / speed / auto-speak, always on top, click-through, hotkeys. The widget position is remembered automatically.
+- **Settings…:** interval, topic, background opacity, widget width, font, word/meaning size and colour, pronunciation line, voice / speed / auto-speak, always on top, click-through, hotkeys. The widget position is remembered automatically.
 - **Hover** the text to see the full entry when a long meaning is cut off with “…”.
 - Launching a second copy does not start another instance; it brings the existing widget back into view.
 
@@ -130,7 +132,7 @@ tests/                          pytest suite
 
 ## Verification
 
-Automated: `pytest` (92 tests — services, repositories, migrations, CSV import, rotation incl. timer,
+Automated: `pytest` (100 tests — services, repositories, migrations, CSV import, rotation incl. timer,
 settings validation, hotkey parsing, dialogs, view wrapping/fade, window geometry).
 
 Measured on the packaged exe (Windows 11, 5 s rotation, 2-minute soak): startup to running < 0.5 s,
