@@ -3,10 +3,12 @@ Two modes over the same filtered groups: a list with details, and A/B flashcards
 
 import html
 import random
+import re
 import string
+from collections.abc import Callable
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtCore import QRectF, QSize, Qt
+from PySide6.QtGui import QIcon, QKeySequence, QPainter, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -21,11 +23,13 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSplitter,
     QStackedWidget,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
 from app.repositories.study_repository import KINDS, StudyGroup, StudyRepository
+from app.ui.widgets.vocabulary_view import draw_speaker
 
 ALL_KINDS = "All groups"
 CARD_COLUMNS = 4  # word boxes per row; groups with more words wrap to a second row
@@ -42,12 +46,32 @@ def _text(value: str | None) -> str:
     return html.escape(value or "").replace("\n", "<br>")
 
 
+def spoken_form(word: str) -> str:
+    """What to say for a card label: "alternative (n/adj)" -> "alternative",
+    "a number of + N số nhiều" -> "a number of" (the pattern note is Vietnamese, not for an English voice)."""
+    return re.split(r"\s\+\s", re.sub(r"\s*\([^)]*\)", "", word))[0].strip()
+
+
+def speaker_icon(widget: QWidget, size: int = 18) -> QIcon:
+    """The widget's vector speaker icon, in the text colour of `widget`'s palette, sharp at any DPI."""
+    ratio = widget.devicePixelRatioF()
+    pixmap = QPixmap(round(size * ratio), round(size * ratio))
+    pixmap.setDevicePixelRatio(ratio)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    draw_speaker(painter, QRectF(1, 1, size - 2, size - 2), widget.palette().text().color())
+    painter.end()
+    return QIcon(pixmap)
+
+
 class FlashcardView(QWidget):
     """One group per card: its words side by side as A / B / C…; flipping reveals meanings and the explanation."""
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(self, speak: Callable[[str], None] | None = None, parent: QWidget | None = None) -> None:
+        """speak(text) reads a word aloud; None (no speech available) hides the speaker buttons."""
         super().__init__(parent)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)  # receives Space / arrows
+        self._speak = speak
         self.setStyleSheet(CARD_STYLE)
         self.cards: list[StudyGroup] = []
         self.index = 0
@@ -137,16 +161,40 @@ class FlashcardView(QWidget):
         meaning = item.get("meaning") if self.flipped else "?"
         for name, text in (("letter", letter), ("word", item.get("word")), ("ipa", item.get("ipa")),
                            ("meaning", meaning)):
-            if text:
+            if name == "ipa" and self._speak and item.get("word"):
+                col.addLayout(self._ipa_row(text, item["word"]))  # IPA + speaker (speaker alone if no IPA)
+            elif text:
                 label = QLabel(text, objectName=name, wordWrap=True)
                 label.setAlignment(Qt.AlignmentFlag.AlignHCenter)
                 col.addWidget(label)
         col.addStretch()
         return box
 
+    def _ipa_row(self, ipa: str | None, word: str) -> QHBoxLayout:
+        row = QHBoxLayout()
+        row.setSpacing(4)
+        row.addStretch()
+        if ipa:
+            row.addWidget(QLabel(ipa, objectName="ipa"))
+        button = QToolButton(objectName="speak", autoRaise=True, toolTip=f"Listen: {spoken_form(word)}")
+        button.setIcon(speaker_icon(self))
+        button.setIconSize(QSize(18, 18))
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        button.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # Space / arrows stay with the card
+        button.clicked.connect(lambda: self._speak(spoken_form(word)))
+        row.addWidget(button)
+        row.addStretch()
+        return row
+
 
 class StudyDialog(QDialog):
-    def __init__(self, repository: StudyRepository, search: str = "", parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        repository: StudyRepository,
+        search: str = "",
+        parent: QWidget | None = None,
+        speak: Callable[[str], None] | None = None,
+    ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Confusing words")
         self.resize(900, 560)
@@ -161,7 +209,7 @@ class StudyDialog(QDialog):
         self.mode = QPushButton("Flashcards", checkable=True)
         self.list = QListWidget()
         self.detail = QPlainTextEdit(readOnly=True)
-        self.cards = FlashcardView()
+        self.cards = FlashcardView(speak)
         self.count = QLabel()
         close = QPushButton("Close")
 

@@ -214,7 +214,7 @@ def run(argv: list[str]) -> int:
             rotation.next()  # the shown word may have been edited, deleted or marked learned
 
     def open_study(search: str = "") -> None:
-        StudyDialog(study_repo, search).exec()
+        StudyDialog(study_repo, search, speak=speech.speak if speech.available else None).exec()
 
     def open_settings() -> None:
         def preview(voice: str, rate: int) -> None:

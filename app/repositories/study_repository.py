@@ -1,11 +1,18 @@
 """All SQL for study_group: confusing words (by sound / meaning) and word families."""
 
 import json
+import re
 import sqlite3
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 KINDS = {"sound": "Similar sounding", "meaning": "Confusing meaning", "family": "Word families"}
+_TAG = re.compile(r"\s*\(([^)]*)\)")  # part-of-speech tag on card labels: "record (n/v)"
+
+
+def _spellings(label: str) -> list[str]:
+    """Lookup keys for a card label: "advisor/adviser (n)" -> ["advisor", "adviser"]."""
+    return [s.strip().lower() for s in _TAG.sub("", label).split("/") if s.strip()]
 
 
 @dataclass
@@ -62,4 +69,26 @@ class StudyRepository:
             sql += " AND (title LIKE ? OR detail LIKE ?)"
             params += [f"%{text.strip()}%"] * 2
         rows = self._conn.execute(sql + " ORDER BY title COLLATE NOCASE", params)
-        return [StudyGroup(**{**dict(r), "items": json.loads(r["items"] or "[]")}) for r in rows]
+        groups = [StudyGroup(**{**dict(r), "items": json.loads(r["items"] or "[]")}) for r in rows]
+        self._fill_ipa(groups)
+        return groups
+
+    def _fill_ipa(self, groups: list[StudyGroup]) -> None:
+        """Card words without IPA (confusing-meaning and word-family groups) take it from the word list.
+        A tag like "(v)" picks the matching sense: "record (v)" -> /rɪˈkɔːrd/, "record (n)" -> /ˈrekərd/."""
+        missing = [item for g in groups for item in g.items if item.get("word") and not (item.get("ipa") or "").strip()]
+        bases = {b for item in missing for b in _spellings(item["word"])}
+        if not bases:
+            return
+        senses: dict[str, list[tuple[str, str]]] = {}
+        for word, pos, ipa in self._conn.execute(
+            "SELECT lower(word), part_of_speech, pronunciation FROM vocabulary"
+            f" WHERE pronunciation <> '' AND lower(word) IN ({', '.join('?' * len(bases))}) ORDER BY id",
+            list(bases),
+        ):
+            senses.setdefault(word, []).append((pos or "", ipa))
+        for item in missing:
+            options = next((senses[b] for b in _spellings(item["word"]) if b in senses), None)
+            if options:
+                tags = {t for m in _TAG.finditer(item["word"]) for t in re.split(r"[/,\s]+", m.group(1)) if t}
+                item["ipa"] = next((ipa for pos, ipa in options if pos in tags), options[0][1])
